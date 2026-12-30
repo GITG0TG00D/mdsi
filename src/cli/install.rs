@@ -17,6 +17,72 @@ pub const WINDOWS_TASK: &str = "MDSI-Controller";
 pub struct InstallOptions {
     pub autostart: bool,
     pub print_hotkeys: bool,
+    pub desktop_entry: bool,
+}
+
+/// Returns the platform-appropriate path for the optional "MDSI Setup" launcher.
+pub fn desktop_entry_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        return PathBuf::from(home)
+            .join("Applications")
+            .join("MDSI Setup.command");
+    }
+    if cfg!(target_os = "windows") {
+        let appdata = env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+        return PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("MDSI Setup.cmd");
+    }
+    let data_home = env::var("XDG_DATA_HOME").ok().filter(|s| !s.is_empty());
+    let base = data_home.map(PathBuf::from).unwrap_or_else(|| {
+        let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        PathBuf::from(home).join(".local").join("share")
+    });
+    base.join("applications").join("mdsi-setup.desktop")
+}
+
+/// Installs an optional OS application-menu launcher opening `mdsi ui`.
+pub fn install_desktop_entry(exe: &std::path::Path) -> Result<PathBuf, MdsiError> {
+    let path = desktop_entry_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let content = if cfg!(target_os = "macos") {
+        format!("#!/bin/sh\nexec \"{}\" ui\n", exe.display())
+    } else if cfg!(target_os = "windows") {
+        format!("@echo off\r\nstart \"\" \"{}\" ui\r\n", exe.display())
+    } else {
+        format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=MDSI Setup\n\
+             Comment=Visual multi-desktop KVM & clipboard layout configurator (0 MiB when closed)\n\
+             Exec={} ui\n\
+             Icon=preferences-desktop-display\n\
+             Terminal=false\n\
+             Categories=Settings;HardwareSettings;Utility;\n",
+            exe.display()
+        )
+    };
+    fs::write(&path, content)?;
+    #[cfg(unix)]
+    if cfg!(target_os = "macos") {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+    }
+    Ok(path)
+}
+
+/// Removes the optional "MDSI Setup" application-menu launcher if present.
+pub fn remove_desktop_entry() {
+    let path = desktop_entry_path();
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn unit_file_path() -> PathBuf {
@@ -98,6 +164,11 @@ pub fn cmd_install(opts: InstallOptions) -> Result<(), MdsiError> {
         print!("{}", render_hotkey_snippets(&exe));
         return Ok(());
     }
+    if opts.desktop_entry {
+        let path = install_desktop_entry(&exe)?;
+        println!("Installed desktop launcher {}", path.display());
+        return Ok(());
+    }
     if cfg!(target_os = "macos") {
         return install_macos(&exe, opts.autostart);
     }
@@ -128,6 +199,7 @@ pub fn cmd_install(opts: InstallOptions) -> Result<(), MdsiError> {
 
 /// Stops, disables, and removes the native local controller service.
 pub fn cmd_uninstall() -> Result<(), MdsiError> {
+    remove_desktop_entry();
     if cfg!(target_os = "macos") {
         let plist = macos_plist_path();
         let _ = Command::new("launchctl")

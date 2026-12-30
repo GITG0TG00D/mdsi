@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MDSI Setup — Visual Multi-Desktop Canvas</title>
+<style>
+  :root {
+    --bg: #000000;
+    --card: #111113;
+    --border: #27272a;
+    --accent: #cabab4;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --ok: #4ade80;
+    --err: #f87171;
+  }
+  * { box-sizing: border-box; font-family: ui-sans-serif, system-ui, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
+  label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); background: var(--card); padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; }
+  .grid-wrap { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(7, minmax(95px, 1fr)); grid-template-rows: repeat(5, 76px); gap: 8px; position: relative; z-index: 2; }
+  .cell {
+    border: 1px dashed #2e2e33; border-radius: 10px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; font-size: 12px; color: #52525b; padding: 4px; text-align: center;
+  }
+  .cell.drag-over { border-color: var(--accent); background: rgba(202,186,180,0.08); }
+  .node {
+    width: 100%; height: 100%; border-radius: 9px; border: 1px solid var(--accent);
+    background: #18181b; color: var(--text); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; cursor: grab; padding: 4px;
+  }
+  .node.host { border-color: var(--ok); cursor: default; }
+  .node small { color: var(--muted); font-size: 10px; }
+  svg.links { position: absolute; inset: 14px; width: calc(100% - 28px); height: calc(100% - 28px); pointer-events: none; z-index: 1; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button.active { border-color: var(--accent); color: var(--accent); }
+  .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  input, select, textarea {
+    background: #09090b; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; font-size: 13px; width: 100%;
+  }
+  pre { background: #09090b; border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow: auto; font-size: 12px; color: var(--accent); }
+  .status { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 18px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MDSI Setup</h1>
+    <div class="sub">Multi Desktop, Single Input — 0 MiB RAM once closed</div>
+  </div>
+  <div class="bar">
+    <label class="toggle"><input type="checkbox" id="wrapH"> Wrap Horizontally (Around the World)</label>
+    <label class="toggle"><input type="checkbox" id="wrapV"> Wrap Vertically</label>
+    <button id="btnToggle">KVM Toggle</button>
+    <button id="btnPair">1-Click Auto-Pair &amp; Sync</button>
+    <button id="btnShortcut">Add App Shortcut</button>
+    <button id="btnSave">Save</button>
+    <button id="btnSaveClose" class="primary">Save &amp; Close (0 MiB RAM)</button>
+  </div>
+</header>
+
+<div class="grid-wrap">
+  <svg class="links" id="linkSvg"></svg>
+  <div class="grid" id="grid"></div>
+</div>
+
+<div class="panel">
+  <div class="tabs">
+    <button class="active" data-tab="peers">Desktops</button>
+    <button data-tab="manual">Manual / No-SSH Configs</button>
+    <button data-tab="pairlog">Pairing Output</button>
+  </div>
+  <div id="tab-peers">
+    <div class="form-row">
+      <input id="pName" placeholder="Name (e.g. server-2)">
+      <input id="pHost" placeholder="IP or hostname (e.g. 192.0.2.10)">
+      <input id="pUser" placeholder="SSH user (e.g. dev)">
+      <select id="pOs">
+        <option value="auto">OS: Auto</option>
+        <option value="linux">Linux</option>
+        <option value="macos">macOS</option>
+        <option value="windows">Windows</option>
+      </select>
+      <button id="btnAddPeer">Add Desktop</button>
+    </div>
+    <div id="peerList"></div>
+  </div>
+  <div id="tab-manual" style="display:none"><div id="manualOut"></div></div>
+  <div id="tab-pairlog" style="display:none"><pre id="pairOut">Click "1-Click Auto-Pair &amp; Sync" to fetch DTLS fingerprints and push configs.</pre></div>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+const token = new URLSearchParams(location.search).get("token") || "";
+const headers = { "Content-Type": "application/json", "X-Mdsi-Token": token };
+let cfg = null;
+let dragIdx = null;
+let topo = null;
+
+const setStatus = (msg, cls = "") => {
+  const el = document.getElementById("status");
+  el.textContent = msg;
+  el.className = "status " + cls;
+};
+
+async function api(path, method = "GET", body = undefined) {
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  return res.json();
+}
+
+function renderGrid() {
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  for (let y = -2; y <= 2; y++) {
+    for (let x = -3; x <= 3; x++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      cell.dataset.x = x;
+      cell.dataset.y = y;
+      cell.ondragover = (e) => { e.preventDefault(); cell.classList.add("drag-over"); };
+      cell.ondragleave = () => cell.classList.remove("drag-over");
+      cell.ondrop = () => {
+        cell.classList.remove("drag-over");
+        if (dragIdx === null || (x === 0 && y === 0)) return;
+        cfg.peers[dragIdx].grid_x = x;
+        cfg.peers[dragIdx].grid_y = y;
+        cfg.peers[dragIdx].position = Math.abs(x) >= Math.abs(y) ? (x >= 0 ? "right" : "left") : (y >= 0 ? "bottom" : "top");
+        dragIdx = null;
+        refreshPreview();
+      };
+      if (x === 0 && y === 0) {
+        const n = document.createElement("div");
+        n.className = "node host";
+        n.innerHTML = "<strong>This PC</strong><small>(0, 0) Host</small>";
+        cell.appendChild(n);
+      } else {
+        const idx = cfg.peers.findIndex((p) => p.enabled && p.grid_x === x && p.grid_y === y);
+        if (idx >= 0) {
+          const p = cfg.peers[idx];
+          const n = document.createElement("div");
+          n.className = "node";
+          n.draggable = true;
+          n.ondragstart = () => { dragIdx = idx; };
+          n.innerHTML = `<strong>${p.name}</strong><small>${p.host}</small>`;
+          cell.appendChild(n);
+        } else {
+          cell.textContent = `(${x},${y})`;
+        }
+      }
+      grid.appendChild(cell);
+    }
+  }
+  renderLinks();
+}
+
+function renderLinks() {
+  const svg = document.getElementById("linkSvg");
+  svg.innerHTML = "";
+  if (!topo || !topo.nodes) return;
+  const grid = document.getElementById("grid");
+  const rect = grid.getBoundingClientRect();
+  const centerOf = (node) => {
+    const el = grid.querySelector(`.cell[data-x="${node.x}"][data-y="${node.y}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left - rect.left + r.width / 2, y: r.top - rect.top + r.height / 2 };
+  };
+  const findNode = (id) => topo.nodes.find((n) => n.id.kind === id.kind && n.id.index === id.index);
+  for (const [_, links] of Object.entries(topo.links_by_node || {})) {
+    for (const l of links) {
+      const to = findNode(l.target);
+      if (!to) continue;
+      const from = topo.nodes.find((n) => l.is_wrap && n.id.kind !== to.id.kind);
+      if (!l.is_wrap) continue;
+      const a = from && centerOf(from);
+      const b = centerOf(to);
+      if (!a || !b) continue;
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const mx = (a.x + b.x) / 2;
+      const my = Math.min(a.y, b.y) - 38;
+      path.setAttribute("d", `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", "#cabab4");
+      path.setAttribute("stroke-width", "2");
+      path.setAttribute("stroke-dasharray", "6 4");
+      svg.appendChild(path);
+    }
+  }
+}
+
+function renderPeers() {
+  const list = document.getElementById("peerList");
+  list.innerHTML = "";
+  cfg.peers.forEach((p, idx) => {
+    const row = document.createElement("div");
+    row.className = "form-row";
+    row.innerHTML = `<button disabled>${p.name} (${p.user ? p.user + "@" : ""}${p.host}) [${p.platform}] @ (${p.grid_x ?? "?"}, ${p.grid_y ?? "?"})</button>`;
+    const del = document.createElement("button");
+    del.textContent = "Remove";
+    del.onclick = () => { cfg.peers.splice(idx, 1); refreshPreview(); };
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+}
+
+async function refreshPreview() {
+  const res = await api("/api/preview-topology", "POST", cfg);
+  if (!res.ok) {
+    setStatus(res.error || "Invalid config", "err");
+    return;
+  }
+  topo = res.topology;
+  renderGrid();
+  renderPeers();
+  const manualOut = document.getElementById("manualOut");
+  manualOut.innerHTML = "";
+  for (const [name, content] of Object.entries(res.manual_snippets || {})) {
+    const title = document.createElement("div");
+    title.textContent = `${name} — lan-mouse config.toml`;
+    const pre = document.createElement("pre");
+    pre.textContent = content;
+    manualOut.appendChild(title);
+    manualOut.appendChild(pre);
+  }
+  setStatus("Layout updated", "ok");
+}
+
+document.getElementById("wrapH").onchange = (e) => { cfg.general.wrap_horizontal = e.target.checked; refreshPreview(); };
+document.getElementById("wrapV").onchange = (e) => { cfg.general.wrap_vertical = e.target.checked; refreshPreview(); };
+document.getElementById("btnAddPeer").onclick = () => {
+  const name = document.getElementById("pName").value.trim();
+  const host = document.getElementById("pHost").value.trim();
+  const user = document.getElementById("pUser").value.trim() || null;
+  const platform = document.getElementById("pOs").value;
+  if (!name || !host) return setStatus("Enter name and host", "err");
+  let x = 1;
+  while (cfg.peers.some((p) => p.enabled && p.grid_x === x && p.grid_y === 0)) x++;
+  cfg.peers.push({ name, host, user, ssh_port: 22, lan_mouse_port: 4242, position: "right", platform, enabled: true, ips: [host], clipboard_enabled: true, manage_remote_service: true, activate_on_startup: true, grid_x: x, grid_y: 0 });
+  document.getElementById("pName").value = "";
+  document.getElementById("pHost").value = "";
+  refreshPreview();
+};
+document.getElementById("btnSave").onclick = async () => {
+  const res = await api("/api/save", "POST", cfg);
+  setStatus(res.ok ? "Saved config.toml" : (res.error || "Save failed"), res.ok ? "ok" : "err");
+};
+document.getElementById("btnPair").onclick = async () => {
+  setStatus("Pairing & syncing over SSH...");
+  const res = await api("/api/pair", "POST", cfg);
+  document.getElementById("pairOut").textContent = JSON.stringify(res, null, 2);
+  setStatus(res.ok ? "Paired & synced!" : (res.error || "Pair failed"), res.ok ? "ok" : "err");
+};
+document.getElementById("btnToggle").onclick = async () => {
+  const res = await api("/api/power", "POST", { action: "toggle" });
+  setStatus(res.ok ? "Toggled KVM" : (res.error || "Toggle failed"), res.ok ? "ok" : "err");
+};
+document.getElementById("btnShortcut").onclick = async () => {
+  const res = await api("/api/power", "POST", { action: "install_desktop_entry" });
+  setStatus(res.ok ? "Added MDSI Setup to app menu" : (res.error || "Failed"), res.ok ? "ok" : "err");
+};
+document.getElementById("btnSaveClose").onclick = async () => {
+  const res = await api("/api/save-and-close", "POST", cfg);
+  if (res.ok) {
+    document.body.innerHTML = `<div style="max-width:520px;margin:80px auto;text-align:center"><h1>Saved &amp; Closed</h1><p style="color:#a1a1aa">MDSI Setup has exited (0 MiB RAM / 0% CPU). You can close this tab.</p></div>`;
+  } else {
+    setStatus(res.error || "Save failed", "err");
+  }
+};
+document.querySelectorAll(".tabs button").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    ["peers", "manual", "pairlog"].forEach((t) => {
+      document.getElementById("tab-" + t).style.display = btn.dataset.tab === t ? "block" : "none";
+    });
+  };
+});
+
+(async () => {
+  const st = await api("/api/state");
+  if (!st.ok) return setStatus(st.error || "Auth failed", "err");
+  cfg = st.config;
+  document.getElementById("wrapH").checked = !!cfg.general.wrap_horizontal;
+  document.getElementById("wrapV").checked = !!cfg.general.wrap_vertical;
+  refreshPreview();
+})();
+</script>
+</body>
+</html>

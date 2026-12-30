@@ -116,6 +116,8 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Mds
         manage_remote_service: true,
         activate_on_startup: true,
         enter_hook: None,
+        grid_x: None,
+        grid_y: None,
     };
     validate_peer(&peer)?;
 

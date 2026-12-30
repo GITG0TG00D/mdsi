@@ -319,7 +319,38 @@ pub fn push_local_to_peer(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, M
     Ok(true)
 }
 
-fn try_pull_primary(cfg: &MdsiConfig, mux: &SshMux, os: RemoteOs) -> Result<bool, MdsiError> {
+/// Fans out a clipboard payload to every enabled peer except `skip_peer_name`.
+pub fn broadcast_payload_to_peers(
+    cfg: &MdsiConfig,
+    mime: MimeKind,
+    payload: &[u8],
+    skip_peer_name: Option<&str>,
+) {
+    for peer in cfg
+        .peers
+        .iter()
+        .filter(|p| p.enabled && p.clipboard_enabled)
+    {
+        if skip_peer_name == Some(peer.name.as_str()) {
+            continue;
+        }
+        if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
+            if mux.ensure_master().is_ok() {
+                if let Ok(os) = mux.detect_remote_os(peer.platform) {
+                    let script = remote_push_script(os, mime);
+                    let _ = mux.pipe_in(&script, payload);
+                }
+            }
+        }
+    }
+}
+
+fn try_pull_primary(
+    cfg: &MdsiConfig,
+    peer_name: &str,
+    mux: &SshMux,
+    os: RemoteOs,
+) -> Result<bool, MdsiError> {
     let Some(script) = remote_pull_primary_script(os) else {
         return Ok(false);
     };
@@ -338,25 +369,31 @@ fn try_pull_primary(cfg: &MdsiConfig, mux: &SshMux, os: RemoteOs) -> Result<bool
     write_last_primary_digest(&digest);
     write_last_digest(&digest);
     write_local_clipboard(cfg, mime, &payload)?;
+    if cfg.general.broadcast_clipboard {
+        broadcast_payload_to_peers(cfg, mime, &payload, Some(peer_name));
+    }
     Ok(true)
 }
 
-/// Pulls the remote peer's clipboard into the local clipboard.
+/// Pulls the remote peer's clipboard into the local clipboard (and fans out in mesh mode).
 pub fn pull_peer_to_local(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, MdsiError> {
     let mux = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs)?;
     mux.ensure_master()?;
     let os = mux.detect_remote_os(peer.platform)?;
     let raw = mux.exec(remote_pull_script(os))?;
     let Some((mime, payload)) = decode_clip_frame(&raw, cfg.general.max_clipboard_bytes)? else {
-        return try_pull_primary(cfg, &mux, os);
+        return try_pull_primary(cfg, &peer.name, &mux, os);
     };
     let digest = compute_clip_digest(mime, &payload);
     let last = read_last_digest();
     if !should_sync_clipboard(None, &payload, last.as_deref(), &digest) {
-        return try_pull_primary(cfg, &mux, os);
+        return try_pull_primary(cfg, &peer.name, &mux, os);
     }
     write_last_digest(&digest);
     write_local_clipboard(cfg, mime, &payload)?;
+    if cfg.general.broadcast_clipboard {
+        broadcast_payload_to_peers(cfg, mime, &payload, Some(&peer.name));
+    }
     Ok(true)
 }
 

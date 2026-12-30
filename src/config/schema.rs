@@ -30,6 +30,10 @@ pub struct GeneralConfig {
     pub auto_sync_lan_mouse_config: bool,
     pub lan_mouse_config_path: Option<String>,
     pub broadcast_clipboard: bool,
+    pub wrap_horizontal: bool,
+    pub wrap_vertical: bool,
+    pub host_name: Option<String>,
+    pub host_ips: Vec<String>,
     pub lan_mouse_bin: Option<String>,
     pub wl_copy_bin: Option<String>,
     pub wl_paste_bin: Option<String>,
@@ -49,6 +53,10 @@ impl Default for GeneralConfig {
             auto_sync_lan_mouse_config: true,
             lan_mouse_config_path: None,
             broadcast_clipboard: true,
+            wrap_horizontal: false,
+            wrap_vertical: false,
+            host_name: None,
+            host_ips: Vec::new(),
             lan_mouse_bin: None,
             wl_copy_bin: None,
             wl_paste_bin: None,
@@ -167,6 +175,25 @@ pub struct PeerConfig {
     pub activate_on_startup: bool,
     #[serde(default)]
     pub enter_hook: Option<String>,
+    #[serde(default)]
+    pub grid_x: Option<i32>,
+    #[serde(default)]
+    pub grid_y: Option<i32>,
+}
+
+/// Maps a `(x, y)` offset from `(0, 0)` to its dominant cardinal screen edge.
+pub fn cardinal_from_coords(x: i32, y: i32) -> ScreenPosition {
+    if x.abs() >= y.abs() {
+        if x >= 0 {
+            ScreenPosition::Right
+        } else {
+            ScreenPosition::Left
+        }
+    } else if y >= 0 {
+        ScreenPosition::Bottom
+    } else {
+        ScreenPosition::Top
+    }
 }
 
 impl PeerConfig {
