@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::cli::peers::sync_lan_mouse_quiet;
 use crate::config::{require_enabled_peers, MdsiConfig};
 use crate::domain::env_probe::{
     current_uid, detect_display_session, resolve_runtime_dir, DisplaySession,
@@ -100,6 +101,9 @@ fn format_session(session: &DisplaySession) -> String {
 /// Starts `mdsi.service` after verifying at least one enabled peer is configured.
 pub fn cmd_on(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let peers = require_enabled_peers(cfg)?;
+    if cfg.general.auto_sync_lan_mouse_config {
+        let _ = sync_lan_mouse_quiet(cfg);
+    }
     if !systemctl_user_ok(&["start", UNIT_NAME]) {
         return Err(MdsiError::Command(format!(
             "failed to start {UNIT_NAME}. HOW TO FIX: Run 'mdsi install' first."

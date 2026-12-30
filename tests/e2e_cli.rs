@@ -1,6 +1,17 @@
+use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
+
+fn sandboxed_cmd(bin: &str, base: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.env("HOME", base)
+        .env("USERPROFILE", base)
+        .env("XDG_CONFIG_HOME", base.join("xdg_config"))
+        .env("XDG_RUNTIME_DIR", base.join("xdg_runtime"))
+        .env("APPDATA", base.join("appdata"));
+    cmd
+}
 
 #[test]
 fn e2e_init_doctor_and_print_hotkeys() {
@@ -9,7 +20,7 @@ fn e2e_init_doctor_and_print_hotkeys() {
     let cfg_path = tmp.path().join("mdsi.toml");
 
     // 1. init rejects shell metacharacters
-    let bad = Command::new(bin)
+    let bad = sandboxed_cmd(bin, tmp.path())
         .args([
             "--config",
             cfg_path.to_str().unwrap_or(""),
@@ -22,7 +33,7 @@ fn e2e_init_doctor_and_print_hotkeys() {
     assert!(!bad.status.success());
 
     // 2. doctor fails clearly when no peers are configured
-    let empty_doc = Command::new(bin)
+    let empty_doc = sandboxed_cmd(bin, tmp.path())
         .args([
             "--config",
             cfg_path.to_str().unwrap_or(""),
@@ -37,8 +48,8 @@ fn e2e_init_doctor_and_print_hotkeys() {
         serde_json::from_slice(&empty_doc.stdout).unwrap_or_else(|e| panic!("json: {e}"));
     assert_eq!(empty_json["overall_status"], "FAIL");
 
-    // 3. init creates a valid multi-peer TOML config
-    let ok_init = Command::new(bin)
+    // 3. init creates a valid multi-peer TOML config without clobbering host config
+    let ok_init = sandboxed_cmd(bin, tmp.path())
         .args([
             "--config",
             cfg_path.to_str().unwrap_or(""),
@@ -61,8 +72,26 @@ fn e2e_init_doctor_and_print_hotkeys() {
     assert!(saved.contains("192.0.2.10"));
     assert!(saved.contains("macos"));
 
-    // 4. install --print-hotkeys outputs snippets for major compositors
-    let hk = Command::new(bin)
+    // 4. sync-lan-mouse writes only into sandboxed XDG_CONFIG_HOME
+    let ok_sync = sandboxed_cmd(bin, tmp.path())
+        .args([
+            "--config",
+            cfg_path.to_str().unwrap_or(""),
+            "sync-lan-mouse",
+        ])
+        .output()
+        .unwrap_or_else(|e| panic!("run sync-lan-mouse: {e}"));
+    assert!(ok_sync.status.success());
+    let lm_path = tmp
+        .path()
+        .join("xdg_config")
+        .join("lan-mouse")
+        .join("config.toml");
+    let lm_saved = std::fs::read_to_string(&lm_path).unwrap_or_else(|e| panic!("read lm: {e}"));
+    assert!(lm_saved.contains("192.0.2.10"));
+
+    // 5. install --print-hotkeys outputs snippets for major compositors
+    let hk = sandboxed_cmd(bin, tmp.path())
         .args(["install", "--print-hotkeys"])
         .output()
         .unwrap_or_else(|e| panic!("run print-hotkeys: {e}"));
@@ -72,8 +101,8 @@ fn e2e_init_doctor_and_print_hotkeys() {
     assert!(hk_text.contains("Hyprland"));
     assert!(hk_text.contains("Sway"));
 
-    // 5. init --help advertises --bootstrap-remote
-    let help = Command::new(bin)
+    // 6. init --help advertises --bootstrap-remote
+    let help = sandboxed_cmd(bin, tmp.path())
         .args(["init", "--help"])
         .output()
         .unwrap_or_else(|e| panic!("run init --help: {e}"));

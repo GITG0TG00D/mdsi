@@ -48,7 +48,7 @@ pub fn cmd_peer_set_enabled(
         .ok_or_else(|| MdsiError::Config(format!("peer '{name}' not found")))?;
     peer.enabled = enabled;
     save_config(&target, &cfg)?;
-    if cfg.general.auto_sync_lan_mouse_config {
+    if should_auto_sync_lan_mouse(config_path, &cfg) {
         let _ = cmd_sync_lan_mouse(&cfg);
     }
     let state = if enabled { "enabled" } else { "disabled" };
@@ -68,15 +68,21 @@ pub fn cmd_peer_remove(config_path: Option<&Path>, name: &str) -> Result<(), Mds
         return Err(MdsiError::Config(format!("peer '{name}' not found")));
     }
     save_config(&target, &cfg)?;
-    if cfg.general.auto_sync_lan_mouse_config {
+    if should_auto_sync_lan_mouse(config_path, &cfg) {
         let _ = cmd_sync_lan_mouse(&cfg);
     }
     println!("Removed peer '{name}'");
     Ok(())
 }
 
-/// Syncs enabled `[[peers]]` into `lan-mouse`'s `config.toml`, preserving fingerprints.
-pub fn cmd_sync_lan_mouse(cfg: &MdsiConfig) -> Result<(), MdsiError> {
+/// Returns whether auto-sync should write `lan-mouse`'s config for the given `--config` override.
+pub fn should_auto_sync_lan_mouse(config_path: Option<&Path>, cfg: &MdsiConfig) -> bool {
+    cfg.general.auto_sync_lan_mouse_config
+        && (config_path.is_none() || cfg.general.lan_mouse_config_path.is_some())
+}
+
+/// Syncs enabled `[[peers]]` into `lan-mouse`'s `config.toml` without printing to stdout.
+pub fn sync_lan_mouse_quiet(cfg: &MdsiConfig) -> Result<std::path::PathBuf, MdsiError> {
     let target = cfg
         .general
         .lan_mouse_config_path
@@ -89,6 +95,12 @@ pub fn cmd_sync_lan_mouse(cfg: &MdsiConfig) -> Result<(), MdsiError> {
         fs::create_dir_all(parent)?;
     }
     fs::write(&target, merged)?;
+    Ok(target)
+}
+
+/// Syncs enabled `[[peers]]` into `lan-mouse`'s `config.toml`, preserving fingerprints.
+pub fn cmd_sync_lan_mouse(cfg: &MdsiConfig) -> Result<(), MdsiError> {
+    let target = sync_lan_mouse_quiet(cfg)?;
     println!("Synced {}", target.display());
     Ok(())
 }
