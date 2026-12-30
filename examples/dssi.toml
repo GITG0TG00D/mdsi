@@ -1,0 +1,37 @@
+# DSSI (Dual Setup, Single Input) — Sample Configuration
+# Place at: ~/.config/dssi/config.toml (or pass --config <PATH>)
+
+[general]
+ssh_connect_timeout_secs = 3
+max_clipboard_bytes = 10485760   # 10 MiB
+edge_debounce_ms = 250
+notify = true
+
+# Optional binary overrides (defaults resolve from PATH and ~/.local/bin)
+# lan_mouse_bin = "/usr/bin/lan-mouse"
+# wl_copy_bin = "/usr/bin/wl-copy"
+# wl_paste_bin = "/usr/bin/wl-paste"
+# xclip_bin = "/usr/bin/xclip"
+# xsel_bin = "/usr/bin/xsel"
+
+# Example 1: Secondary Linux desktop or homelab server
+[[peers]]
+name = "linux-box"
+host = "192.0.2.10"
+user = "dev"
+ssh_port = 22
+lan_mouse_port = 4242
+position = "right"
+platform = "linux"     # "auto", "linux", or "macos"
+enabled = true
+
+# Example 2: Secondary macOS machine (uncomment to enable)
+# [[peers]]
+# name = "mac-mini"
+# host = "192.0.2.20"
+# user = "dev"
+# ssh_port = 22
+# lan_mouse_port = 4242
+# position = "left"
+# platform = "macos"
+# enabled = true
