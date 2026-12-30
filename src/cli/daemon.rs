@@ -1,0 +1,189 @@
+use std::env;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
+
+use crate::config::{require_enabled_peers, DssiConfig, PeerConfig};
+use crate::domain::env_probe::{
+    current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
+    resolve_runtime_dir, DisplaySession,
+};
+use crate::domain::protocol::{classify_lan_mouse_log, EdgeDebouncer, EdgeDirection, EdgeSignal};
+use crate::error::DssiError;
+use crate::shell::clipboard::{pull_peer_to_local, push_local_to_peer};
+use crate::shell::remote_scripts::{remote_start_cmd, remote_stop_cmd};
+use crate::shell::ssh::SshMux;
+
+enum DaemonEvent {
+    Edge(EdgeSignal),
+    Shutdown,
+    LanMouseExited,
+}
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn resolve_bin(override_path: Option<&str>, fallback: &str) -> String {
+    let dirs = default_search_dirs();
+    let target = override_path.unwrap_or(fallback);
+    resolve_binary_in_dirs(target, &dirs)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| target.to_string())
+}
+
+fn spawn_log_reader<R: std::io::Read + Send + 'static>(
+    reader: R,
+    tx: Sender<DaemonEvent>,
+    notify_exit: bool,
+) {
+    thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            if let Some(sig) = classify_lan_mouse_log(&line) {
+                let _ = tx.send(DaemonEvent::Edge(sig));
+            }
+        }
+        if notify_exit {
+            let _ = tx.send(DaemonEvent::LanMouseExited);
+        }
+    });
+}
+
+fn spawn_wayland_watcher(cfg: &DssiConfig, socket: &str, mime: &str) -> Option<Child> {
+    let exe = env::current_exe().ok()?;
+    let wp = resolve_bin(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
+    let xdg = env::var("XDG_RUNTIME_DIR").ok();
+    let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
+    Command::new(wp)
+        .args(["--type", mime, "--watch"])
+        .arg(exe)
+        .args(["clip-event", "--mime", mime])
+        .env("WAYLAND_DISPLAY", socket)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+}
+
+fn reap(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn select_peer<'a>(peers: &[&'a PeerConfig], idx: Option<usize>) -> Option<&'a PeerConfig> {
+    idx.and_then(|i| peers.get(i).copied())
+        .or_else(|| peers.first().copied())
+}
+
+fn start_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
+    for peer in peers {
+        if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
+            if mux.ensure_master().is_ok() {
+                if let Ok(os) = mux.detect_remote_os(peer.platform) {
+                    let _ = mux.exec(remote_start_cmd(os));
+                }
+            }
+        }
+    }
+}
+
+fn stop_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
+    for peer in peers {
+        if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
+            if mux.check_master() {
+                if let Ok(os) = mux.detect_remote_os(peer.platform) {
+                    let _ = mux.exec(remote_stop_cmd(os));
+                }
+            }
+            mux.close_master();
+        }
+    }
+}
+
+/// Runs the foreground `dssi daemon` supervisor (`0.0%` idle CPU via `mpsc::Receiver::recv`).
+pub fn run_daemon(cfg: &DssiConfig) -> Result<(), DssiError> {
+    let peers = require_enabled_peers(cfg)?;
+    let xdg = env::var("XDG_RUNTIME_DIR").ok();
+    let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
+    let wayland_env = env::var("WAYLAND_DISPLAY").ok();
+    let x11_env = env::var("DISPLAY").ok();
+    let session = detect_display_session(&runtime, wayland_env.as_deref(), x11_env.as_deref());
+
+    start_remote_peers(cfg, &peers);
+
+    let lm_bin = resolve_bin(cfg.general.lan_mouse_bin.as_deref(), "lan-mouse");
+    let mut lm_cmd = Command::new(lm_bin);
+    lm_cmd
+        .arg("daemon")
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("RUST_LOG", "info")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let DisplaySession::Wayland { ref socket } = session {
+        lm_cmd.env("WAYLAND_DISPLAY", socket);
+    }
+    let mut lan_mouse = lm_cmd.spawn()?;
+
+    let (tx, rx) = mpsc::channel();
+    if let Some(stdout) = lan_mouse.stdout.take() {
+        spawn_log_reader(stdout, tx.clone(), true);
+    }
+    if let Some(stderr) = lan_mouse.stderr.take() {
+        spawn_log_reader(stderr, tx.clone(), false);
+    }
+
+    let mut watchers: Vec<Child> = Vec::new();
+    if let DisplaySession::Wayland { ref socket } = session {
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "text/plain;charset=utf-8") {
+            watchers.push(w);
+        }
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "image/png") {
+            watchers.push(w);
+        }
+    }
+
+    if let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) {
+        thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                let _ = tx.send(DaemonEvent::Shutdown);
+            }
+        });
+    }
+
+    let mut debouncer = EdgeDebouncer::new(cfg.general.edge_debounce_ms);
+    while let Ok(ev) = rx.recv() {
+        match ev {
+            DaemonEvent::Edge(sig) if debouncer.allow(sig.direction, now_millis()) => {
+                if let Some(peer) = select_peer(&peers, sig.peer_index) {
+                    match sig.direction {
+                        EdgeDirection::EnteredRemote => {
+                            let _ = push_local_to_peer(cfg, peer);
+                        }
+                        EdgeDirection::ReturnedLocal => {
+                            let _ = pull_peer_to_local(cfg, peer);
+                        }
+                    }
+                }
+            }
+            DaemonEvent::Edge(_) => {}
+            DaemonEvent::Shutdown | DaemonEvent::LanMouseExited => break,
+        }
+    }
+
+    for mut w in watchers {
+        reap(&mut w);
+    }
+    reap(&mut lan_mouse);
+    stop_remote_peers(cfg, &peers);
+    Ok(())
+}

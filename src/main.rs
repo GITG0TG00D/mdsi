@@ -1,0 +1,198 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use dssi::cli::control::{cmd_autostart, cmd_off, cmd_on, cmd_status, cmd_toggle, StatusOptions};
+use dssi::cli::daemon::run_daemon;
+use dssi::cli::doctor::{cmd_doctor, DoctorOptions};
+use dssi::cli::init::{cmd_init, InitOptions};
+use dssi::cli::install::{cmd_install, cmd_uninstall, InstallOptions};
+use dssi::config::{load_config, require_enabled_peers, DssiConfig, PeerConfig};
+use dssi::domain::protocol::MimeKind;
+use dssi::error::DssiError;
+use dssi::shell::clipboard::{handle_watch_clip_event, pull_peer_to_local, push_local_to_peer};
+
+#[derive(Parser)]
+#[command(
+    name = "dssi",
+    version,
+    about = "Dual Setup, Single Input — zero-idle-RAM software KVM & clipboard bridge"
+)]
+struct Cli {
+    /// Optional path to `dssi` TOML config file.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Start the KVM daemon, SSH ControlMaster sockets, and clipboard watchers.
+    On,
+    /// Stop all KVM processes completely (0 MiB idle RAM).
+    Off,
+    /// Toggle DSSI between ON and OFF.
+    Toggle,
+    /// Show current status and local RSS footprint.
+    Status {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        probe_remote: bool,
+    },
+    /// Manually push local clipboard to a peer.
+    Push {
+        #[arg(long)]
+        peer: Option<String>,
+    },
+    /// Manually pull a peer's clipboard to this machine.
+    Pull {
+        #[arg(long)]
+        peer: Option<String>,
+    },
+    /// Manage boot autostart (`on`, `off`, or `status`).
+    Autostart { action: String },
+    /// Create or update a peer in `dssi` config.toml.
+    Init {
+        #[arg(long)]
+        host: String,
+        #[arg(long, default_value = "secondary")]
+        name: String,
+        #[arg(long, default_value = "right")]
+        position: String,
+        #[arg(long, default_value_t = 22)]
+        ssh_port: u16,
+        #[arg(long, default_value_t = 4242)]
+        lan_mouse_port: u16,
+        #[arg(long, default_value = "auto")]
+        platform: String,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        print_lan_mouse: bool,
+    },
+    /// Run preflight diagnostics with plain-English fixes.
+    Doctor {
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install `dssi.service` and print desktop hotkey snippets.
+    Install {
+        #[arg(long)]
+        autostart: bool,
+        #[arg(long)]
+        print_hotkeys: bool,
+    },
+    /// Remove `dssi.service`.
+    Uninstall,
+    /// Run the foreground daemon supervisor (used by systemd).
+    Daemon,
+    /// Internal callback invoked by `wl-paste --watch`.
+    ClipEvent {
+        #[arg(long)]
+        mime: String,
+    },
+}
+
+fn find_peer<'a>(cfg: &'a DssiConfig, name: Option<&str>) -> Result<&'a PeerConfig, DssiError> {
+    let enabled = require_enabled_peers(cfg)?;
+    match name {
+        Some(target) => enabled
+            .into_iter()
+            .find(|p| p.name == target)
+            .ok_or_else(|| DssiError::Config(format!("enabled peer '{target}' not found"))),
+        None => Ok(enabled[0]),
+    }
+}
+
+fn dispatch_with_config(cfg: &DssiConfig, command: Commands) -> Result<bool, DssiError> {
+    match command {
+        Commands::On => cmd_on(cfg).map(|()| true),
+        Commands::Off => cmd_off(cfg).map(|()| true),
+        Commands::Toggle => cmd_toggle(cfg).map(|()| true),
+        Commands::Status { json, probe_remote } => {
+            cmd_status(cfg, StatusOptions { json, probe_remote }).map(|()| true)
+        }
+        Commands::Push { peer } => {
+            let p = find_peer(cfg, peer.as_deref())?;
+            let pushed = push_local_to_peer(cfg, p)?;
+            println!("{}", if pushed { "pushed" } else { "unchanged" });
+            Ok(true)
+        }
+        Commands::Pull { peer } => {
+            let p = find_peer(cfg, peer.as_deref())?;
+            let pulled = pull_peer_to_local(cfg, p)?;
+            println!("{}", if pulled { "pulled" } else { "unchanged" });
+            Ok(true)
+        }
+        Commands::Autostart { action } => cmd_autostart(&action).map(|()| true),
+        Commands::Doctor { offline, json } => cmd_doctor(cfg, DoctorOptions { offline, json }),
+        Commands::Install {
+            autostart,
+            print_hotkeys,
+        } => cmd_install(InstallOptions {
+            autostart,
+            print_hotkeys,
+        })
+        .map(|()| true),
+        Commands::Uninstall => cmd_uninstall().map(|()| true),
+        Commands::Daemon => run_daemon(cfg).map(|()| true),
+        Commands::ClipEvent { mime } => {
+            let kind = MimeKind::parse(&mime)
+                .ok_or_else(|| DssiError::Config(format!("unsupported mime '{mime}'")))?;
+            let _ = handle_watch_clip_event(cfg, kind)?;
+            Ok(true)
+        }
+        Commands::Init { .. } => Ok(true),
+    }
+}
+
+fn dispatch(cli: Cli) -> Result<bool, DssiError> {
+    if let Commands::Init {
+        host,
+        name,
+        position,
+        ssh_port,
+        lan_mouse_port,
+        platform,
+        force,
+        print_lan_mouse,
+    } = cli.command
+    {
+        cmd_init(
+            cli.config.as_deref(),
+            InitOptions {
+                host,
+                name,
+                position,
+                ssh_port,
+                lan_mouse_port,
+                platform,
+                force,
+                print_lan_mouse,
+            },
+        )?;
+        return Ok(true);
+    }
+
+    let cfg = load_config(cli.config.as_deref())?;
+    dispatch_with_config(&cfg, cli.command)
+}
+
+fn main() -> ExitCode {
+    match dispatch(Cli::parse()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
