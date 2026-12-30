@@ -75,6 +75,9 @@ enum Commands {
         force: bool,
         #[arg(long)]
         print_lan_mouse: bool,
+        /// Install the disabled-by-default lan-mouse service unit/LaunchAgent on the peer.
+        #[arg(long)]
+        bootstrap_remote: bool,
     },
     /// Run preflight diagnostics with plain-English fixes.
     Doctor {
@@ -164,6 +167,7 @@ fn dispatch(cli: Cli) -> Result<bool, DssiError> {
         platform,
         force,
         print_lan_mouse,
+        bootstrap_remote,
     } = cli.command
     {
         cmd_init(
@@ -177,6 +181,7 @@ fn dispatch(cli: Cli) -> Result<bool, DssiError> {
                 platform,
                 force,
                 print_lan_mouse,
+                bootstrap_remote,
             },
         )?;
         return Ok(true);

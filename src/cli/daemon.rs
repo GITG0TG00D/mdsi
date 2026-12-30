@@ -110,6 +110,19 @@ fn stop_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
     }
 }
 
+fn spawn_wayland_watchers(cfg: &DssiConfig, session: &DisplaySession) -> Vec<Child> {
+    let mut watchers = Vec::new();
+    if let DisplaySession::Wayland { ref socket } = session {
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "text/plain;charset=utf-8") {
+            watchers.push(w);
+        }
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "image/png") {
+            watchers.push(w);
+        }
+    }
+    watchers
+}
+
 /// Runs the foreground `dssi daemon` supervisor (`0.0%` idle CPU via `mpsc::Receiver::recv`).
 pub fn run_daemon(cfg: &DssiConfig) -> Result<(), DssiError> {
     let peers = require_enabled_peers(cfg)?;
@@ -142,15 +155,7 @@ pub fn run_daemon(cfg: &DssiConfig) -> Result<(), DssiError> {
         spawn_log_reader(stderr, tx.clone(), false);
     }
 
-    let mut watchers: Vec<Child> = Vec::new();
-    if let DisplaySession::Wayland { ref socket } = session {
-        if let Some(w) = spawn_wayland_watcher(cfg, socket, "text/plain;charset=utf-8") {
-            watchers.push(w);
-        }
-        if let Some(w) = spawn_wayland_watcher(cfg, socket, "image/png") {
-            watchers.push(w);
-        }
-    }
+    let watchers = spawn_wayland_watchers(cfg, &session);
 
     if let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) {
         thread::spawn(move || {

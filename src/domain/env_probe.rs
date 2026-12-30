@@ -137,6 +137,25 @@ pub fn render_systemd_unit(dssi_exe: &Path) -> String {
     )
 }
 
+/// Renders a user-level remote Linux `lan-mouse.service` unit (disabled at boot by default).
+pub fn render_remote_linux_lan_mouse_unit() -> &'static str {
+    "[Unit]\n\
+     Description=Lan Mouse — Software KVM Client (managed by DSSI)\n\
+     After=graphical-session.target\n\
+     PartOf=graphical-session.target\n\n\
+     [Service]\n\
+     Type=simple\n\
+     Environment=\"PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n\
+     ExecStart=/bin/sh -lc 'D=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; \
+     W=$(ls \"$D\"/wayland-* 2>/dev/null | grep -v \"\\.lock$\" | sort | head -n1); \
+     [ -n \"$W\" ] && export WAYLAND_DISPLAY=\"$(basename \"$W\")\"; \
+     export XDG_RUNTIME_DIR=\"$D\"; exec lan-mouse daemon'\n\
+     Restart=on-failure\n\
+     RestartSec=3\n\n\
+     [Install]\n\
+     WantedBy=graphical-session.target\n"
+}
+
 /// Renders a macOS `LaunchAgent` plist (`~/Library/LaunchAgents/io.dssi.lan-mouse.plist`).
 pub fn render_macos_launch_agent(lan_mouse_bin: &str) -> String {
     format!(
@@ -219,5 +238,16 @@ mod tests {
             detect_display_session(tmp.path(), None, None),
             DisplaySession::Headless
         );
+    }
+
+    #[test]
+    fn renders_remote_linux_and_macos_units() {
+        let linux_unit = render_remote_linux_lan_mouse_unit();
+        assert!(linux_unit.contains("exec lan-mouse daemon"));
+        assert!(linux_unit.contains("WAYLAND_DISPLAY"));
+
+        let mac_plist = render_macos_launch_agent("/opt/homebrew/bin/lan-mouse");
+        assert!(mac_plist.contains("io.dssi.lan-mouse"));
+        assert!(mac_plist.contains("<false/>"));
     }
 }

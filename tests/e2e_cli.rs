@@ -71,4 +71,12 @@ fn e2e_init_doctor_and_print_hotkeys() {
     assert!(hk_text.contains("COSMIC"));
     assert!(hk_text.contains("Hyprland"));
     assert!(hk_text.contains("Sway"));
+
+    // 5. init --help advertises --bootstrap-remote
+    let help = Command::new(bin)
+        .args(["init", "--help"])
+        .output()
+        .unwrap_or_else(|e| panic!("run init --help: {e}"));
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--bootstrap-remote"));
 }
