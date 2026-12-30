@@ -37,6 +37,7 @@ Every common issue formatted as **Symptom -> Why It Happens -> Exact Fix**.
   2. If SSH refuses the connection:
      - **Linux:** `sudo systemctl enable --now ssh` (or `sshd` on Fedora/Arch).
      - **macOS:** *System Settings -> General -> Sharing -> Remote Login -> ON*.
+     - **Windows:** Enable *OpenSSH Server* in *Optional Features* and run `Start-Service sshd`.
   3. If it asks for a password, run `ssh-copy-id youruser@192.0.2.10`.
   4. For a custom SSH port (e.g. `2222`), re-run `mdsi init --host youruser@192.0.2.10 --ssh-port 2222 --force`.
 
@@ -49,6 +50,7 @@ Every common issue formatted as **Symptom -> Why It Happens -> Exact Fix**.
      - **Wayland:** `which wl-copy wl-paste`
      - **X11:** `which xclip xsel`
      - **macOS:** `pbcopy` and `pbpaste` are built in.
+     - **Windows:** Built-in PowerShell clipboard handles text and PNG images automatically.
   2. Test manual sync to see any error directly:
      ```bash
      mdsi push
@@ -94,4 +96,8 @@ Every common issue formatted as **Symptom -> Why It Happens -> Exact Fix**.
   ```bash
   launchctl unload -w ~/Library/LaunchAgents/io.mdsi.lan-mouse.plist 2>/dev/null || true
   rm -f ~/Library/LaunchAgents/io.mdsi.lan-mouse.plist
+  ```
+- **Machine B (Windows):**
+  ```powershell
+  schtasks /Delete /F /TN "MDSI-LanMouse"
   ```

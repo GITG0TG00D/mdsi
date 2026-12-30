@@ -82,9 +82,14 @@ fn e2e_init_doctor_and_print_hotkeys() {
         .output()
         .unwrap_or_else(|e| panic!("run sync-lan-mouse: {e}"));
     assert!(ok_sync.status.success());
+    let config_root = if cfg!(windows) {
+        "appdata"
+    } else {
+        "xdg_config"
+    };
     let lm_path = tmp
         .path()
-        .join("xdg_config")
+        .join(config_root)
         .join("lan-mouse")
         .join("config.toml");
     let lm_saved = std::fs::read_to_string(&lm_path).unwrap_or_else(|e| panic!("read lm: {e}"));

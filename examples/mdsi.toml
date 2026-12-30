@@ -6,6 +6,8 @@ ssh_connect_timeout_secs = 3
 max_clipboard_bytes = 10485760   # 10 MiB
 edge_debounce_ms = 250
 notify = true
+auto_sync_lan_mouse_config = true
+broadcast_clipboard = true
 
 # Optional binary overrides (defaults resolve from PATH and ~/.local/bin)
 # lan_mouse_bin = "/usr/bin/lan-mouse"
@@ -22,7 +24,7 @@ user = "dev"
 ssh_port = 22
 lan_mouse_port = 4242
 position = "right"
-platform = "linux"     # "auto", "linux", or "macos"
+platform = "linux"     # "auto", "linux", "macos", or "windows"
 enabled = true
 
 # Example 2: Secondary macOS machine (uncomment to enable)
@@ -34,4 +36,15 @@ enabled = true
 # lan_mouse_port = 4242
 # position = "left"
 # platform = "macos"
+# enabled = true
+
+# Example 3: Secondary Windows 10/11 PC (uncomment to enable)
+# [[peers]]
+# name = "win-pc"
+# host = "192.0.2.30"
+# user = "dev"
+# ssh_port = 22
+# lan_mouse_port = 4242
+# position = "top"
+# platform = "windows"
 # enabled = true

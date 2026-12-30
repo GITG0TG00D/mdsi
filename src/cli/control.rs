@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::cli::install::{macos_plist_path, MACOS_LABEL, WINDOWS_TASK};
 use crate::cli::peers::sync_lan_mouse_quiet;
 use crate::config::{require_enabled_peers, MdsiConfig};
 use crate::domain::env_probe::{
@@ -98,19 +99,103 @@ fn format_session(session: &DisplaySession) -> String {
     }
 }
 
-/// Starts `mdsi.service` after verifying at least one enabled peer is configured.
+fn cmd_ok(prog: &str, args: &[&str]) -> bool {
+    Command::new(prog)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn local_service_start() -> bool {
+    if cfg!(target_os = "macos") {
+        cmd_ok("launchctl", &["start", MACOS_LABEL])
+    } else if cfg!(target_os = "windows") {
+        cmd_ok("schtasks", &["/Run", "/TN", WINDOWS_TASK])
+    } else {
+        systemctl_user_ok(&["start", UNIT_NAME])
+    }
+}
+
+fn local_service_stop() {
+    if cfg!(target_os = "macos") {
+        let _ = cmd_ok("launchctl", &["stop", MACOS_LABEL]);
+    } else if cfg!(target_os = "windows") {
+        let _ = cmd_ok(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='mdsi.exe'\" | Where-Object { $_.CommandLine -match 'daemon' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            ],
+        );
+    } else {
+        let _ = systemctl_user_ok(&["stop", UNIT_NAME]);
+    }
+}
+
+fn local_service_active() -> bool {
+    if cfg!(target_os = "macos") {
+        cmd_ok("pgrep", &["-f", "mdsi daemon"])
+    } else if cfg!(target_os = "windows") {
+        cmd_ok(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "if (Get-CimInstance Win32_Process -Filter \"Name='mdsi.exe'\" | Where-Object { $_.CommandLine -match 'daemon' }) { exit 0 } else { exit 1 }",
+            ],
+        )
+    } else {
+        systemctl_user_ok(&["is-active", "--quiet", UNIT_NAME])
+    }
+}
+
+fn local_service_autostart() -> bool {
+    if cfg!(target_os = "macos") {
+        fs::read_to_string(macos_plist_path())
+            .is_ok_and(|s| s.contains("<key>RunAtLoad</key><true/>"))
+    } else if cfg!(target_os = "windows") {
+        cmd_ok("schtasks", &["/Query", "/TN", WINDOWS_TASK])
+    } else {
+        systemctl_user_ok(&["is-enabled", "--quiet", UNIT_NAME])
+    }
+}
+
+fn set_macos_autostart(enable: bool) -> Result<(), MdsiError> {
+    let plist = macos_plist_path();
+    let raw = fs::read_to_string(&plist)?;
+    let updated = if enable {
+        raw.replace(
+            "<key>RunAtLoad</key><false/>",
+            "<key>RunAtLoad</key><true/>",
+        )
+    } else {
+        raw.replace(
+            "<key>RunAtLoad</key><true/>",
+            "<key>RunAtLoad</key><false/>",
+        )
+    };
+    fs::write(&plist, updated)?;
+    Ok(())
+}
+
+/// Starts the local MDSI controller service after verifying at least one enabled peer.
 pub fn cmd_on(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let peers = require_enabled_peers(cfg)?;
     if cfg.general.auto_sync_lan_mouse_config {
         let _ = sync_lan_mouse_quiet(cfg);
     }
-    if !systemctl_user_ok(&["start", UNIT_NAME]) {
+    if !local_service_start() {
         return Err(MdsiError::Command(format!(
             "failed to start {UNIT_NAME}. HOW TO FIX: Run 'mdsi install' first."
         )));
     }
     for _ in 0..15 {
-        if systemctl_user_ok(&["is-active", "--quiet", UNIT_NAME]) {
+        if local_service_active() {
             break;
         }
         thread::sleep(Duration::from_millis(100));
@@ -121,9 +206,9 @@ pub fn cmd_on(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     Ok(())
 }
 
-/// Stops `mdsi.service` and all remote `lan-mouse` instances (`0 MiB` idle RAM).
+/// Stops the local MDSI service and all remote `lan-mouse` instances (`0 MiB` idle RAM).
 pub fn cmd_off(cfg: &MdsiConfig) -> Result<(), MdsiError> {
-    let _ = systemctl_user_ok(&["stop", UNIT_NAME]);
+    local_service_stop();
     reset_clipboard_digests();
     for peer in cfg.peers.iter().filter(|p| p.enabled) {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
@@ -146,7 +231,7 @@ pub fn cmd_off(cfg: &MdsiConfig) -> Result<(), MdsiError> {
 
 /// Toggles MDSI between ON and OFF.
 pub fn cmd_toggle(cfg: &MdsiConfig) -> Result<(), MdsiError> {
-    if systemctl_user_ok(&["is-active", "--quiet", UNIT_NAME]) {
+    if local_service_active() {
         cmd_off(cfg)
     } else {
         cmd_on(cfg)
@@ -155,8 +240,8 @@ pub fn cmd_toggle(cfg: &MdsiConfig) -> Result<(), MdsiError> {
 
 /// Prints status for the local daemon and all enabled peers.
 pub fn cmd_status(cfg: &MdsiConfig, opts: StatusOptions) -> Result<(), MdsiError> {
-    let active = systemctl_user_ok(&["is-active", "--quiet", UNIT_NAME]);
-    let autostart = systemctl_user_ok(&["is-enabled", "--quiet", UNIT_NAME]);
+    let active = local_service_active();
+    let autostart = local_service_autostart();
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
     let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
     let wayland_env = env::var("WAYLAND_DISPLAY").ok();
@@ -215,23 +300,31 @@ pub fn cmd_status(cfg: &MdsiConfig, opts: StatusOptions) -> Result<(), MdsiError
     Ok(())
 }
 
-/// Manages `mdsi.service` boot autostart (`on`, `off`, `status`).
+/// Manages local controller boot autostart (`on`, `off`, `status`).
 pub fn cmd_autostart(action: &str) -> Result<(), MdsiError> {
     match action {
         "on" => {
-            if !systemctl_user_ok(&["enable", UNIT_NAME]) {
+            if cfg!(target_os = "macos") {
+                set_macos_autostart(true)?;
+            } else if cfg!(target_os = "windows") {
+                let _ = cmd_ok("schtasks", &["/Change", "/TN", WINDOWS_TASK, "/ENABLE"]);
+            } else if !systemctl_user_ok(&["enable", UNIT_NAME]) {
                 return Err(MdsiError::Command(format!("failed to enable {UNIT_NAME}")));
             }
             println!("Autostart: enabled");
         }
         "off" => {
-            if !systemctl_user_ok(&["disable", UNIT_NAME]) {
+            if cfg!(target_os = "macos") {
+                set_macos_autostart(false)?;
+            } else if cfg!(target_os = "windows") {
+                let _ = cmd_ok("schtasks", &["/Change", "/TN", WINDOWS_TASK, "/DISABLE"]);
+            } else if !systemctl_user_ok(&["disable", UNIT_NAME]) {
                 return Err(MdsiError::Command(format!("failed to disable {UNIT_NAME}")));
             }
             println!("Autostart: disabled");
         }
         "status" => {
-            let enabled = systemctl_user_ok(&["is-enabled", "--quiet", UNIT_NAME]);
+            let enabled = local_service_autostart();
             println!(
                 "Autostart: {}",
                 if enabled { "enabled" } else { "disabled" }
