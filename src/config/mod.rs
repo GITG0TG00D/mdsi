@@ -96,6 +96,8 @@ mod tests {
             manage_remote_service: true,
             activate_on_startup: true,
             enter_hook: None,
+            grid_x: None,
+            grid_y: None,
         }
     }
 

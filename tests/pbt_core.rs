@@ -7,6 +7,7 @@ use mdsi::domain::protocol::{
     compute_clip_digest, decode_clip_frame, encode_clip_frame, select_best_mime,
     should_sync_clipboard, EdgeDebouncer, EdgeDirection, MimeKind,
 };
+use mdsi::domain::topology::build_mesh_topology;
 use mdsi::error::MdsiError;
 use proptest::prelude::*;
 use tempfile::tempdir;
@@ -91,7 +92,56 @@ fn prop_003_and_prop_005_mime_session_and_validation() {
             manage_remote_service: true,
             activate_on_startup: true,
             enter_hook: None,
+            grid_x: None,
+            grid_y: None,
         }],
     };
     assert!(validate_config(&bad_cfg).is_err());
+}
+
+proptest! {
+    #[test]
+    fn prop_topology_no_duplicate_edges_or_self_loops(
+        wrap_h in any::<bool>(),
+        wrap_v in any::<bool>(),
+        n in 1usize..=5,
+    ) {
+        let mut cfg = MdsiConfig {
+            general: GeneralConfig {
+                wrap_horizontal: wrap_h,
+                wrap_vertical: wrap_v,
+                ..Default::default()
+            },
+            peers: Vec::new(),
+        };
+        for i in 1..=n {
+            cfg.peers.push(PeerConfig {
+                name: format!("p{i}"),
+                host: format!("192.0.2.{}", 10 + i),
+                user: Some("dev".to_string()),
+                ssh_port: DEFAULT_SSH_PORT,
+                lan_mouse_port: DEFAULT_LAN_MOUSE_PORT,
+                position: ScreenPosition::Right,
+                platform: PeerPlatform::Linux,
+                enabled: true,
+                ips: vec![format!("192.0.2.{}", 10 + i)],
+                ssh_identity_file: None,
+                clipboard_enabled: true,
+                manage_remote_service: true,
+                activate_on_startup: true,
+                enter_hook: None,
+                grid_x: Some(i as i32),
+                grid_y: Some(0),
+            });
+        }
+        let topo = build_mesh_topology(&cfg, &["192.0.2.1".to_string()])
+            .unwrap_or_else(|e| panic!("topo: {e}"));
+        for (node_id, links) in &topo.links_by_node {
+            let mut seen_pos = std::collections::BTreeSet::new();
+            for link in links {
+                prop_assert_ne!(&link.target, node_id);
+                prop_assert!(seen_pos.insert(link.position.as_str()));
+            }
+        }
+    }
 }

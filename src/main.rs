@@ -11,10 +11,12 @@ use mdsi::cli::doctor::{cmd_doctor, DoctorOptions};
 use mdsi::cli::init::{cmd_init, InitOptions};
 use mdsi::cli::install::{cmd_install, cmd_uninstall, InstallOptions};
 use mdsi::cli::peers::{cmd_peer_list, cmd_peer_remove, cmd_peer_set_enabled, cmd_sync_lan_mouse};
+use mdsi::cli::ui::cmd_ui;
 use mdsi::config::{load_config, require_enabled_peers, MdsiConfig, PeerConfig};
 use mdsi::domain::protocol::MimeKind;
 use mdsi::error::MdsiError;
 use mdsi::shell::clipboard::{handle_watch_clip_event, pull_peer_to_local, push_local_to_peer};
+use mdsi::shell::pairing::{pair_and_sync_mesh, PairOptions};
 
 #[derive(Parser)]
 #[command(
@@ -93,9 +95,28 @@ enum Commands {
         autostart: bool,
         #[arg(long)]
         print_hotkeys: bool,
+        /// Add an optional "MDSI Setup" launcher to your OS application menu.
+        #[arg(long)]
+        desktop_entry: bool,
     },
     /// Remove `mdsi.service`.
     Uninstall,
+    /// Open the ephemeral visual setup UI (127.0.0.1 only, 0 MiB RAM when closed).
+    Ui {
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// Compute DTLS fingerprints and mutually pair/sync all peers over SSH.
+    Pair {
+        #[arg(long)]
+        bootstrap: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage configured remote desktops (`list`, `enable`, `disable`, `remove`).
     Peer {
         #[command(subcommand)]
@@ -138,6 +159,30 @@ fn find_peer<'a>(cfg: &'a MdsiConfig, name: Option<&str>) -> Result<&'a PeerConf
     }
 }
 
+fn run_pair_cmd(cfg: &MdsiConfig, opts: PairOptions, json: bool) -> Result<bool, MdsiError> {
+    let report = pair_and_sync_mesh(cfg, opts)?;
+    if json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| MdsiError::Protocol(e.to_string()))?;
+        println!("{text}");
+    } else {
+        println!(
+            "Host FP: {}",
+            report.host_fingerprint.as_deref().unwrap_or("(missing)")
+        );
+        for p in &report.peers {
+            println!(
+                "Peer {:<14}: os={} synced={} fp={}",
+                p.name,
+                p.os,
+                p.synced_remote_config,
+                p.fingerprint.as_deref().unwrap_or("(none)")
+            );
+        }
+    }
+    Ok(true)
+}
+
 fn dispatch_with_config(cfg: &MdsiConfig, command: Commands) -> Result<bool, MdsiError> {
     match command {
         Commands::On => cmd_on(cfg).map(|()| true),
@@ -163,12 +208,27 @@ fn dispatch_with_config(cfg: &MdsiConfig, command: Commands) -> Result<bool, Mds
         Commands::Install {
             autostart,
             print_hotkeys,
+            desktop_entry,
         } => cmd_install(InstallOptions {
             autostart,
             print_hotkeys,
+            desktop_entry,
         })
         .map(|()| true),
         Commands::Uninstall => cmd_uninstall().map(|()| true),
+        Commands::Pair {
+            bootstrap,
+            dry_run,
+            json,
+        } => run_pair_cmd(
+            cfg,
+            PairOptions {
+                bootstrap_remote: bootstrap,
+                write_remote: !dry_run,
+            },
+            json,
+        ),
+        Commands::Ui { .. } => Ok(true),
         Commands::SyncLanMouse => cmd_sync_lan_mouse(cfg).map(|()| true),
         Commands::Peer { action } => match action {
             PeerCommands::List { json } => cmd_peer_list(cfg, json).map(|()| true),
@@ -220,6 +280,10 @@ fn dispatch(cli: Cli) -> Result<bool, MdsiError> {
     }
 
     let cfg = load_config(cli.config.as_deref())?;
+    if let Commands::Ui { port, no_open } = cli.command {
+        cmd_ui(cli.config.as_deref(), &cfg, port, no_open)?;
+        return Ok(true);
+    }
     dispatch_with_config(&cfg, cli.command)
 }
 

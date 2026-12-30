@@ -22,8 +22,16 @@ pub fn validate_config(cfg: &MdsiConfig) -> Result<(), MdsiError> {
             "general.listen_port must be >= 1".to_string(),
         ));
     }
+    if let Some(ref host_name) = general.host_name {
+        validate_safe_token("general.host_name", host_name)?;
+    }
+    for ip in &general.host_ips {
+        validate_ip_token("general.host_ips", ip)?;
+    }
 
     let mut seen_names = BTreeSet::new();
+    let mut occupied = BTreeSet::new();
+    occupied.insert((0i32, 0i32));
     for peer in &cfg.peers {
         validate_peer(peer)?;
         if !seen_names.insert(peer.name.clone()) {
@@ -31,6 +39,16 @@ pub fn validate_config(cfg: &MdsiConfig) -> Result<(), MdsiError> {
                 "duplicate peer name '{}'",
                 peer.name
             )));
+        }
+        if peer.enabled {
+            if let (Some(x), Some(y)) = (peer.grid_x, peer.grid_y) {
+                if !occupied.insert((x, y)) {
+                    return Err(MdsiError::Config(format!(
+                        "duplicate grid cell ({x}, {y}) for peer '{}'",
+                        peer.name
+                    )));
+                }
+            }
         }
     }
     Ok(())
@@ -63,6 +81,28 @@ pub fn validate_peer(peer: &PeerConfig) -> Result<(), MdsiError> {
     if peer.lan_mouse_port == 0 {
         return Err(MdsiError::Config(format!(
             "peer '{}' lan_mouse_port must be >= 1",
+            peer.name
+        )));
+    }
+    if let Some(x) = peer.grid_x {
+        if !(-32..=32).contains(&x) {
+            return Err(MdsiError::Config(format!(
+                "peer '{}' grid_x must be between -32 and 32",
+                peer.name
+            )));
+        }
+    }
+    if let Some(y) = peer.grid_y {
+        if !(-32..=32).contains(&y) {
+            return Err(MdsiError::Config(format!(
+                "peer '{}' grid_y must be between -32 and 32",
+                peer.name
+            )));
+        }
+    }
+    if (peer.grid_x, peer.grid_y) == (Some(0), Some(0)) {
+        return Err(MdsiError::Config(format!(
+            "peer '{}' cannot occupy (0, 0), which is reserved for the local host",
             peer.name
         )));
     }
