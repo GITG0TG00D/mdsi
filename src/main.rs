@@ -17,6 +17,7 @@ use mdsi::domain::protocol::MimeKind;
 use mdsi::error::MdsiError;
 use mdsi::shell::clipboard::{handle_watch_clip_event, pull_peer_to_local, push_local_to_peer};
 use mdsi::shell::pairing::{pair_and_sync_mesh, PairOptions};
+use mdsi::ui::{UiLaunchMode, UiOptions};
 
 #[derive(Parser)]
 #[command(
@@ -107,6 +108,9 @@ enum Commands {
         port: Option<u16>,
         #[arg(long)]
         no_open: bool,
+        /// Open in a regular browser tab instead of a standalone chromeless app window.
+        #[arg(long)]
+        browser: bool,
     },
     /// Compute DTLS fingerprints and mutually pair/sync all peers over SSH.
     Pair {
@@ -280,8 +284,20 @@ fn dispatch(cli: Cli) -> Result<bool, MdsiError> {
     }
 
     let cfg = load_config(cli.config.as_deref())?;
-    if let Commands::Ui { port, no_open } = cli.command {
-        cmd_ui(cli.config.as_deref(), &cfg, port, no_open)?;
+    if let Commands::Ui {
+        port,
+        no_open,
+        browser,
+    } = cli.command
+    {
+        let launch_mode = if no_open {
+            UiLaunchMode::NoOpen
+        } else if browser {
+            UiLaunchMode::BrowserTab
+        } else {
+            UiLaunchMode::AppWindow
+        };
+        cmd_ui(cli.config.as_deref(), &cfg, UiOptions { port, launch_mode })?;
         return Ok(true);
     }
     dispatch_with_config(&cfg, cli.command)
