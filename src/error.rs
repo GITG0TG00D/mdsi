@@ -1,8 +1,8 @@
 use thiserror::Error;
 
-/// Domain and shell errors returned by `dssi`.
+/// Domain and shell errors returned by `mdsi`.
 #[derive(Debug, Error)]
-pub enum DssiError {
+pub enum MdsiError {
     #[error("configuration error: {0}")]
     Config(String),
 

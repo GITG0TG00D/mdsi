@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use crate::config::{DssiConfig, PeerConfig};
+use crate::config::{MdsiConfig, PeerConfig};
 use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, ensure_state_dir,
     resolve_binary_in_dirs, resolve_runtime_dir, DisplaySession,
@@ -12,11 +12,11 @@ use crate::domain::env_probe::{
 use crate::domain::protocol::{
     compute_clip_digest, decode_clip_frame, select_best_mime, should_sync_clipboard, MimeKind,
 };
-use crate::error::DssiError;
+use crate::error::MdsiError;
 use crate::shell::remote_scripts::{remote_pull_script, remote_push_script};
 use crate::shell::ssh::SshMux;
 
-fn digest_path() -> Result<PathBuf, DssiError> {
+fn digest_path() -> Result<PathBuf, MdsiError> {
     Ok(ensure_state_dir()?.join("last_clip.sha256"))
 }
 
@@ -48,7 +48,7 @@ fn resolve_tool(override_path: Option<&str>, fallback_name: &str) -> String {
         .unwrap_or_else(|| target.to_string())
 }
 
-fn read_local_clipboard(cfg: &DssiConfig) -> Result<Option<(MimeKind, Vec<u8>)>, DssiError> {
+fn read_local_clipboard(cfg: &MdsiConfig) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
     match local_session() {
         DisplaySession::Wayland { socket } => {
             let wp = resolve_tool(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
@@ -82,7 +82,7 @@ fn read_local_clipboard(cfg: &DssiConfig) -> Result<Option<(MimeKind, Vec<u8>)>,
                 return Ok(None);
             }
             if out.stdout.len() > cfg.general.max_clipboard_bytes {
-                return Err(DssiError::PayloadTooLarge {
+                return Err(MdsiError::PayloadTooLarge {
                     size: out.stdout.len(),
                     max: cfg.general.max_clipboard_bytes,
                 });
@@ -107,10 +107,10 @@ fn read_local_clipboard(cfg: &DssiConfig) -> Result<Option<(MimeKind, Vec<u8>)>,
 }
 
 fn write_local_clipboard(
-    cfg: &DssiConfig,
+    cfg: &MdsiConfig,
     mime: MimeKind,
     payload: &[u8],
-) -> Result<(), DssiError> {
+) -> Result<(), MdsiError> {
     let mut child = match local_session() {
         DisplaySession::Wayland { socket } => {
             let wc = resolve_tool(cfg.general.wl_copy_bin.as_deref(), "wl-copy");
@@ -136,7 +136,7 @@ fn write_local_clipboard(
                 .spawn()?
         }
         DisplaySession::Headless => {
-            return Err(DssiError::Command(
+            return Err(MdsiError::Command(
                 "no local Wayland or X11 display session detected".into(),
             ));
         }
@@ -149,7 +149,7 @@ fn write_local_clipboard(
 }
 
 /// Pushes the local clipboard to a specific remote peer.
-pub fn push_local_to_peer(cfg: &DssiConfig, peer: &PeerConfig) -> Result<bool, DssiError> {
+pub fn push_local_to_peer(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, MdsiError> {
     let Some((mime, payload)) = read_local_clipboard(cfg)? else {
         return Ok(false);
     };
@@ -168,7 +168,7 @@ pub fn push_local_to_peer(cfg: &DssiConfig, peer: &PeerConfig) -> Result<bool, D
 }
 
 /// Pulls the remote peer's clipboard into the local clipboard.
-pub fn pull_peer_to_local(cfg: &DssiConfig, peer: &PeerConfig) -> Result<bool, DssiError> {
+pub fn pull_peer_to_local(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, MdsiError> {
     let mux = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs)?;
     mux.ensure_master()?;
     let os = mux.detect_remote_os(peer.platform)?;
@@ -188,9 +188,9 @@ pub fn pull_peer_to_local(cfg: &DssiConfig, peer: &PeerConfig) -> Result<bool, D
 
 /// Handles a single `wl-paste --watch` callback invocation via stdin.
 pub fn handle_watch_clip_event(
-    cfg: &DssiConfig,
+    cfg: &MdsiConfig,
     watched_mime: MimeKind,
-) -> Result<bool, DssiError> {
+) -> Result<bool, MdsiError> {
     let clip_state = env::var("CLIPBOARD_STATE").ok();
     if matches!(clip_state.as_deref(), Some("nil") | Some("sensitive")) {
         return Ok(false);
@@ -199,7 +199,7 @@ pub fn handle_watch_clip_event(
     let mut payload = Vec::new();
     let _ = io::stdin().lock().take(limit).read_to_end(&mut payload)?;
     if payload.len() > cfg.general.max_clipboard_bytes {
-        return Err(DssiError::PayloadTooLarge {
+        return Err(MdsiError::PayloadTooLarge {
             size: payload.len(),
             max: cfg.general.max_clipboard_bytes,
         });

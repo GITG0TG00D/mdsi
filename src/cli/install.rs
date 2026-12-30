@@ -5,9 +5,9 @@ use std::process::{Command, Stdio};
 
 use crate::cli::control::UNIT_NAME;
 use crate::domain::env_probe::{render_hotkey_snippets, render_systemd_unit};
-use crate::error::DssiError;
+use crate::error::MdsiError;
 
-/// Options for `dssi install`.
+/// Options for `mdsi install`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InstallOptions {
     pub autostart: bool,
@@ -31,8 +31,8 @@ fn unit_file_path() -> PathBuf {
         .join(UNIT_NAME)
 }
 
-/// Installs `~/.config/systemd/user/dssi.service` and optionally prints hotkey snippets.
-pub fn cmd_install(opts: InstallOptions) -> Result<(), DssiError> {
+/// Installs `~/.config/systemd/user/mdsi.service` and optionally prints hotkey snippets.
+pub fn cmd_install(opts: InstallOptions) -> Result<(), MdsiError> {
     let exe = env::current_exe()?;
     if opts.print_hotkeys {
         print!("{}", render_hotkey_snippets(&exe));
@@ -60,8 +60,8 @@ pub fn cmd_install(opts: InstallOptions) -> Result<(), DssiError> {
     Ok(())
 }
 
-/// Stops, disables, and removes `~/.config/systemd/user/dssi.service`.
-pub fn cmd_uninstall() -> Result<(), DssiError> {
+/// Stops, disables, and removes `~/.config/systemd/user/mdsi.service`.
+pub fn cmd_uninstall() -> Result<(), MdsiError> {
     let _ = Command::new("systemctl")
         .args(["--user", "disable", "--now", UNIT_NAME])
         .stdout(Stdio::null())

@@ -6,8 +6,8 @@ pub fn remote_start_cmd(os: RemoteOs) -> &'static str {
     match os {
         RemoteOs::Linux => "systemctl --user start lan-mouse.service",
         RemoteOs::Macos => {
-            "launchctl start io.dssi.lan-mouse 2>/dev/null || \
-             launchctl load -w ~/Library/LaunchAgents/io.dssi.lan-mouse.plist 2>/dev/null"
+            "launchctl start io.mdsi.lan-mouse 2>/dev/null || \
+             launchctl load -w ~/Library/LaunchAgents/io.mdsi.lan-mouse.plist 2>/dev/null"
         }
     }
 }
@@ -17,7 +17,7 @@ pub fn remote_stop_cmd(os: RemoteOs) -> &'static str {
     match os {
         RemoteOs::Linux => "systemctl --user stop lan-mouse.service",
         RemoteOs::Macos => {
-            "launchctl stop io.dssi.lan-mouse 2>/dev/null; \
+            "launchctl stop io.mdsi.lan-mouse 2>/dev/null; \
              pkill -x lan-mouse 2>/dev/null || true"
         }
     }
@@ -36,7 +36,7 @@ pub fn remote_push_script(os: RemoteOs, mime: MimeKind) -> String {
     let mime_str = mime.as_str();
     match os {
         RemoteOs::Linux => format!(
-            "umask 077; D=\"/run/user/$(id -u)\"; F=\"$D/.dssi-clip.$$\"; \
+            "umask 077; D=\"/run/user/$(id -u)\"; F=\"$D/.mdsi-clip.$$\"; \
              export PATH=\"$HOME/.local/bin:$PATH\"; cat > \"$F\" && \
              W=$(ls \"$D\"/wayland-* 2>/dev/null | grep -v '\\.lock$' | sort | head -n1); \
              if [ -n \"$W\" ] && command -v wl-copy >/dev/null 2>&1; then \
@@ -50,11 +50,11 @@ pub fn remote_push_script(os: RemoteOs, mime: MimeKind) -> String {
         ),
         RemoteOs::Macos => match mime {
             MimeKind::TextUtf8 => {
-                "umask 077; F=\"${TMPDIR:-/tmp}/.dssi-clip.$$\"; cat > \"$F\" && pbcopy < \"$F\"; rm -f \"$F\""
+                "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-clip.$$\"; cat > \"$F\" && pbcopy < \"$F\"; rm -f \"$F\""
                     .to_string()
             }
             MimeKind::ImagePng => {
-                "umask 077; F=\"${TMPDIR:-/tmp}/.dssi-clip.$$\"; cat > \"$F\" && \
+                "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-clip.$$\"; cat > \"$F\" && \
                  osascript -e \"set the clipboard to (read (POSIX file \\\"$F\\\") as «class PNGf»)\" >/dev/null 2>&1; \
                  rm -f \"$F\""
                     .to_string()
@@ -78,10 +78,10 @@ pub fn remote_pull_script(os: RemoteOs) -> &'static str {
                elif printf '%s\\n' \"$T\" | grep -qEx 'text/plain;charset=utf-8|UTF8_STRING|text/plain|TEXT|STRING'; then M='text/plain;charset=utf-8'; \
                elif printf '%s\\n' \"$T\" | grep -qx 'image/png'; then M='image/png'; fi; \
                if [ -z \"$M\" ]; then printf 'EMPTY\\n'; exit 0; fi; \
-               F=\"$D/.dssi-out.$$\"; wl-paste $P --no-newline --type \"$M\" > \"$F\" 2>/dev/null; \
+               F=\"$D/.mdsi-out.$$\"; wl-paste $P --no-newline --type \"$M\" > \"$F\" 2>/dev/null; \
                S=$(wc -c < \"$F\" | tr -d ' '); printf 'DATA %s %s\\n' \"$M\" \"$S\"; cat \"$F\"; rm -f \"$F\"; \
              elif command -v xclip >/dev/null 2>&1; then \
-               export DISPLAY=\"${DISPLAY:-:0}\"; F=\"$D/.dssi-out.$$\"; \
+               export DISPLAY=\"${DISPLAY:-:0}\"; F=\"$D/.mdsi-out.$$\"; \
                xclip -selection clipboard -o > \"$F\" 2>/dev/null; \
                S=$(wc -c < \"$F\" | tr -d ' '); \
                if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
@@ -89,7 +89,7 @@ pub fn remote_pull_script(os: RemoteOs) -> &'static str {
              else printf 'EMPTY\\n'; fi"
         }
         RemoteOs::Macos => {
-            "umask 077; F=\"${TMPDIR:-/tmp}/.dssi-out.$$\"; \
+            "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-out.$$\"; \
              if command -v pngpaste >/dev/null 2>&1 && pngpaste \"$F\" 2>/dev/null; then \
                S=$(wc -c < \"$F\" | tr -d ' '); printf 'DATA image/png %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"; exit 0; \
              fi; \

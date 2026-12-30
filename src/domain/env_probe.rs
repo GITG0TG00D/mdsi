@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::config::PeerConfig;
-use crate::error::DssiError;
+use crate::error::MdsiError;
 
 /// Active local display session detected dynamically.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,10 +43,10 @@ pub fn resolve_runtime_dir(xdg_env: Option<&str>, uid: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{uid}"))
 }
 
-/// Ensures `$XDG_RUNTIME_DIR/dssi` exists with `0700` permissions.
-pub fn ensure_state_dir() -> Result<PathBuf, DssiError> {
+/// Ensures `$XDG_RUNTIME_DIR/mdsi` exists with `0700` permissions.
+pub fn ensure_state_dir() -> Result<PathBuf, MdsiError> {
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
-    let dir = resolve_runtime_dir(xdg.as_deref(), current_uid()).join("dssi");
+    let dir = resolve_runtime_dir(xdg.as_deref(), current_uid()).join("mdsi");
     fs::create_dir_all(&dir)?;
     let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
     Ok(dir)
@@ -118,11 +118,11 @@ pub fn resolve_binary_in_dirs(name_or_path: &str, dirs: &[PathBuf]) -> Option<Pa
         .find(|p| p.exists())
 }
 
-/// Renders the local Linux `systemd --user` unit file for `dssi.service`.
-pub fn render_systemd_unit(dssi_exe: &Path) -> String {
+/// Renders the local Linux `systemd --user` unit file for `mdsi.service`.
+pub fn render_systemd_unit(mdsi_exe: &Path) -> String {
     format!(
         "[Unit]\n\
-         Description=DSSI — Dual Setup, Single Input KVM & Clipboard Controller\n\
+         Description=MDSI — Multi Desktop, Single Input KVM & Clipboard Controller\n\
          After=graphical-session.target\n\
          PartOf=graphical-session.target\n\n\
          [Service]\n\
@@ -133,14 +133,14 @@ pub fn render_systemd_unit(dssi_exe: &Path) -> String {
          PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR\n\n\
          [Install]\n\
          WantedBy=graphical-session.target\n",
-        dssi_exe.display()
+        mdsi_exe.display()
     )
 }
 
 /// Renders a user-level remote Linux `lan-mouse.service` unit (disabled at boot by default).
 pub fn render_remote_linux_lan_mouse_unit() -> &'static str {
     "[Unit]\n\
-     Description=Lan Mouse — Software KVM Client (managed by DSSI)\n\
+     Description=Lan Mouse — Software KVM Client (managed by MDSI)\n\
      After=graphical-session.target\n\
      PartOf=graphical-session.target\n\n\
      [Service]\n\
@@ -156,14 +156,14 @@ pub fn render_remote_linux_lan_mouse_unit() -> &'static str {
      WantedBy=graphical-session.target\n"
 }
 
-/// Renders a macOS `LaunchAgent` plist (`~/Library/LaunchAgents/io.dssi.lan-mouse.plist`).
+/// Renders a macOS `LaunchAgent` plist (`~/Library/LaunchAgents/io.mdsi.lan-mouse.plist`).
 pub fn render_macos_launch_agent(lan_mouse_bin: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\"><dict>\n\
-         <key>Label</key><string>io.dssi.lan-mouse</string>\n\
+         <key>Label</key><string>io.mdsi.lan-mouse</string>\n\
          <key>ProgramArguments</key><array>\n\
          <string>{lan_mouse_bin}</string><string>daemon</string>\n\
          </array>\n\
@@ -189,8 +189,8 @@ pub fn render_lan_mouse_clients_toml(peers: &[PeerConfig]) -> String {
 }
 
 /// Renders ready-to-paste toggle hotkey snippets for popular Linux desktops.
-pub fn render_hotkey_snippets(dssi_exe: &Path) -> String {
-    let cmd = format!("{} toggle", dssi_exe.display());
+pub fn render_hotkey_snippets(mdsi_exe: &Path) -> String {
+    let cmd = format!("{} toggle", mdsi_exe.display());
     format!(
         "# COSMIC (~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom)\n\
          (modifiers: [Super, Shift], key: \"k\"): Spawn(\"{cmd}\"),\n\n\
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn parses_uid_and_detects_wayland_before_x11() {
         assert_eq!(
-            parse_uid_from_proc_status("Name:\tdssi\nUid:\t1002\t1002\t1002\t1002\n"),
+            parse_uid_from_proc_status("Name:\tmdsi\nUid:\t1002\t1002\t1002\t1002\n"),
             Some(1002)
         );
         let tmp = tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
@@ -247,7 +247,7 @@ mod tests {
         assert!(linux_unit.contains("WAYLAND_DISPLAY"));
 
         let mac_plist = render_macos_launch_agent("/opt/homebrew/bin/lan-mouse");
-        assert!(mac_plist.contains("io.dssi.lan-mouse"));
+        assert!(mac_plist.contains("io.mdsi.lan-mouse"));
         assert!(mac_plist.contains("<false/>"));
     }
 }

@@ -1,6 +1,6 @@
-# Contributing to DSSI
+# Contributing to MDSI
 
-Thank you for helping make **DSSI (Dual Setup, Single Input)** simpler, lighter, and easier for humans to maintain.
+Thank you for helping make **MDSI (Multi Desktop, Single Input)** simpler, lighter, and easier for humans to maintain.
 
 ## Engineering Standards
 - `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::expect_used)]` across all library and binary code.

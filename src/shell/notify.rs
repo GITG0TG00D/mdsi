@@ -10,7 +10,7 @@ pub fn send_notification(enabled: bool, summary: &str, body: &str) {
     let dirs = default_search_dirs();
     if let Some(bin) = resolve_binary_in_dirs("notify-send", &dirs) {
         let _ = Command::new(bin)
-            .args(["-a", "dssi", "-t", "2500", summary, body])
+            .args(["-a", "mdsi", "-t", "2500", summary, body])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
@@ -27,7 +27,7 @@ pub fn send_notification(enabled: bool, summary: &str, body: &str) {
                 "/org/freedesktop/Notifications",
                 "--method",
                 "org.freedesktop.Notifications.Notify",
-                "dssi",
+                "mdsi",
                 "0",
                 "input-mouse",
                 summary,

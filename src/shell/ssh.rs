@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use crate::config::{PeerConfig, PeerPlatform};
 use crate::domain::env_probe::ensure_state_dir;
-use crate::error::DssiError;
+use crate::error::MdsiError;
 
 /// Resolved operating system of a remote peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub struct SshMux {
 
 impl SshMux {
     /// Builds an `SshMux` handle for a specific peer.
-    pub fn for_peer(peer: &PeerConfig, connect_timeout_secs: u64) -> Result<Self, DssiError> {
+    pub fn for_peer(peer: &PeerConfig, connect_timeout_secs: u64) -> Result<Self, MdsiError> {
         let dir = ensure_state_dir()?;
         Ok(Self {
             socket_path: dir.join(format!("ssh-{}.sock", peer.name)),
@@ -51,7 +51,7 @@ impl SshMux {
     }
 
     /// Opens the multiplexed SSH `ControlMaster` socket if not already alive.
-    pub fn ensure_master(&self) -> Result<(), DssiError> {
+    pub fn ensure_master(&self) -> Result<(), MdsiError> {
         if self.check_master() {
             return Ok(());
         }
@@ -85,7 +85,7 @@ impl SshMux {
             .stderr(Stdio::null())
             .status()?;
         if !status.success() {
-            return Err(DssiError::Command(format!(
+            return Err(MdsiError::Command(format!(
                 "ssh ControlMaster failed for {} (port {})",
                 self.target, self.ssh_port
             )));
@@ -108,7 +108,7 @@ impl SshMux {
     }
 
     /// Executes a remote command over the multiplexed socket and returns stdout.
-    pub fn exec(&self, remote_sh: &str) -> Result<Vec<u8>, DssiError> {
+    pub fn exec(&self, remote_sh: &str) -> Result<Vec<u8>, MdsiError> {
         let timeout_opt = format!("ConnectTimeout={}", self.connect_timeout_secs);
         let port_str = self.ssh_port.to_string();
         let output = Command::new("ssh")
@@ -128,7 +128,7 @@ impl SshMux {
             .stderr(Stdio::null())
             .output()?;
         if !output.status.success() {
-            return Err(DssiError::Command(format!(
+            return Err(MdsiError::Command(format!(
                 "remote command failed on {} (status={})",
                 self.target, output.status
             )));
@@ -137,7 +137,7 @@ impl SshMux {
     }
 
     /// Pipes raw stdin bytes to a remote command with no `ARG_MAX` limit.
-    pub fn pipe_in(&self, remote_sh: &str, input: &[u8]) -> Result<(), DssiError> {
+    pub fn pipe_in(&self, remote_sh: &str, input: &[u8]) -> Result<(), MdsiError> {
         let timeout_opt = format!("ConnectTimeout={}", self.connect_timeout_secs);
         let port_str = self.ssh_port.to_string();
         let mut child = Command::new("ssh")
@@ -162,7 +162,7 @@ impl SshMux {
         }
         let status = child.wait()?;
         if !status.success() {
-            return Err(DssiError::Command(format!(
+            return Err(MdsiError::Command(format!(
                 "remote pipe failed on {} (status={status})",
                 self.target
             )));
@@ -171,7 +171,7 @@ impl SshMux {
     }
 
     /// Detects whether the remote peer runs Linux or macOS.
-    pub fn detect_remote_os(&self, hint: PeerPlatform) -> Result<RemoteOs, DssiError> {
+    pub fn detect_remote_os(&self, hint: PeerPlatform) -> Result<RemoteOs, MdsiError> {
         match hint {
             PeerPlatform::Linux => Ok(RemoteOs::Linux),
             PeerPlatform::Macos => Ok(RemoteOs::Macos),

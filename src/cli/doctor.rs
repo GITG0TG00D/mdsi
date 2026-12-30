@@ -2,15 +2,15 @@ use std::env;
 
 use serde::Serialize;
 
-use crate::config::{validate_config, DssiConfig};
+use crate::config::{validate_config, MdsiConfig};
 use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
     resolve_runtime_dir, DisplaySession,
 };
-use crate::error::DssiError;
+use crate::error::MdsiError;
 use crate::shell::ssh::SshMux;
 
-/// Result status for a single `dssi doctor` preflight check.
+/// Result status for a single `mdsi doctor` preflight check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum CheckStatus {
@@ -19,7 +19,7 @@ pub enum CheckStatus {
     Fail,
 }
 
-/// Single diagnostic check item emitted by `dssi doctor`.
+/// Single diagnostic check item emitted by `mdsi doctor`.
 #[derive(Debug, Clone, Serialize)]
 pub struct DoctorCheck {
     pub name: &'static str,
@@ -29,21 +29,21 @@ pub struct DoctorCheck {
     pub remediation: Option<String>,
 }
 
-/// Full structured report for `dssi doctor --json`.
+/// Full structured report for `mdsi doctor --json`.
 #[derive(Debug, Clone, Serialize)]
 pub struct DoctorReport {
     pub overall_status: CheckStatus,
     pub checks: Vec<DoctorCheck>,
 }
 
-/// Options for `dssi doctor`.
+/// Options for `mdsi doctor`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DoctorOptions {
     pub offline: bool,
     pub json: bool,
 }
 
-fn check_config_and_peers(cfg: &DssiConfig) -> DoctorCheck {
+fn check_config_and_peers(cfg: &MdsiConfig) -> DoctorCheck {
     if let Err(err) = validate_config(cfg) {
         return DoctorCheck {
             name: "config_validation",
@@ -59,7 +59,7 @@ fn check_config_and_peers(cfg: &DssiConfig) -> DoctorCheck {
             status: CheckStatus::Fail,
             summary: "no enabled peers configured".to_string(),
             remediation: Some(
-                "HOW TO FIX: Run 'dssi init --host user@host --position right'.".to_string(),
+                "HOW TO FIX: Run 'mdsi init --host user@host --position right'.".to_string(),
             ),
         };
     }
@@ -120,7 +120,7 @@ fn check_clipboard_tools(session: &DisplaySession, dirs: &[std::path::PathBuf]) 
     }
 }
 
-fn check_display_and_tools(cfg: &DssiConfig) -> Vec<DoctorCheck> {
+fn check_display_and_tools(cfg: &MdsiConfig) -> Vec<DoctorCheck> {
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
     let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
     let wayland_env = env::var("WAYLAND_DISPLAY").ok();
@@ -176,7 +176,7 @@ fn check_display_and_tools(cfg: &DssiConfig) -> Vec<DoctorCheck> {
     ]
 }
 
-fn check_peers_live(cfg: &DssiConfig) -> Vec<DoctorCheck> {
+fn check_peers_live(cfg: &MdsiConfig) -> Vec<DoctorCheck> {
     let mut out = Vec::new();
     for peer in cfg.peers.iter().filter(|p| p.enabled) {
         let mux = match SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
@@ -218,7 +218,7 @@ fn check_peers_live(cfg: &DssiConfig) -> Vec<DoctorCheck> {
 }
 
 /// Runs preflight diagnostics and returns `true` when zero checks failed.
-pub fn cmd_doctor(cfg: &DssiConfig, opts: DoctorOptions) -> Result<bool, DssiError> {
+pub fn cmd_doctor(cfg: &MdsiConfig, opts: DoctorOptions) -> Result<bool, MdsiError> {
     let mut checks = vec![check_config_and_peers(cfg)];
     checks.extend(check_display_and_tools(cfg));
     if !opts.offline {
@@ -241,7 +241,7 @@ pub fn cmd_doctor(cfg: &DssiConfig, opts: DoctorOptions) -> Result<bool, DssiErr
             checks,
         };
         let text = serde_json::to_string_pretty(&report)
-            .map_err(|e| DssiError::Protocol(e.to_string()))?;
+            .map_err(|e| MdsiError::Protocol(e.to_string()))?;
         println!("{text}");
     } else {
         for c in &checks {
