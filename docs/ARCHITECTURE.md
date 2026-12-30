@@ -1,19 +1,45 @@
 # DSSI Architecture
 
-DSSI follows **Functional Core / Imperative Shell** with zero `tokio` runtime overhead:
+DSSI follows **Functional Core / Imperative Shell** with zero `tokio` runtime overhead and `#![forbid(unsafe_code)]`.
 
-- **`src/config/`** — Multi-peer `[[peers]]` TOML schema (`schema.rs`), `DSSI_*` env loading (`mod.rs`), and shell-safe validation (`validate.rs`).
-- **`src/domain/`** — Pure, testable protocol logic:
-  - `protocol.rs`: MIME selection (`image/png` vs `text/plain;charset=utf-8`), SHA-256 digesting, `sensitive` state skip, framed transfer (`EMPTY\n` / `DATA <mime> <len>\n<raw>`), multi-peer `lan-mouse` log classification, and edge debouncing.
-  - `env_probe.rs`: Dynamic UID, `PATH`, Wayland/X11 detection, and systemd/LaunchAgent/hotkey template rendering.
-- **`src/shell/`** — Side-effecting adapters:
-  - `ssh.rs`: Per-peer SSH `ControlMaster` (`$XDG_RUNTIME_DIR/dssi/ssh-<peer>.sock`).
-  - `remote_scripts.rs`: POSIX scripts for Linux (Wayland/X11 + `systemctl --user`) and macOS (`pbcopy`/`pbpaste`/`osascript` + `launchctl`).
-  - `clipboard.rs`: Local Wayland/X11 clipboard I/O and `wl-paste --watch` handler.
-  - `notify.rs`: Best-effort `notify-send` -> `gdbus` -> `osascript` notifications.
-- **`src/cli/`** — `on`/`off`/`toggle`/`status`/`autostart` (`control.rs`), `mpsc`-blocked `daemon.rs`, `init.rs`, `doctor.rs`, and `install.rs`.
+## Component Overview
+
+```mermaid
+flowchart LR
+    CLI["dssi CLI\n(on/off/toggle/init/doctor/install)"] -->|"systemd --user"| Daemon["dssi daemon\n(mpsc event loop)"]
+    Daemon -->|"supervises"| LM["lan-mouse\n(multi-peer edge events)"]
+    Daemon -->|"supervises"| Watch["wl-paste --watch\n(Wayland) / manual X11"]
+    Watch --> Proto["Protocol Core\n(src/domain/protocol.rs)"]
+    LM --> Proto
+    Proto --> Mux["Per-Peer SshMux\n(src/shell/ssh.rs)"]
+    Mux -->|"Linux"| Linux["Wayland/X11 + systemd --user"]
+    Mux -->|"macOS"| Mac["pbcopy/pbpaste/osascript + launchctl"]
+    CLI --> Notify["Portable Notify\n(notify-send/gdbus/osascript)"]
+```
+
+## File-by-File Map (`src/`)
+
+| File | Responsibility |
+| :--- | :--- |
+| `src/main.rs` | Compact `clap` CLI router dispatching subcommands. |
+| `src/lib.rs` | Crate root enforcing `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::expect_used)]`. |
+| `src/error.rs` | Typed `DssiError` enum. |
+| `src/config/mod.rs` | Config loading/saving (`$XDG_CONFIG_HOME/dssi/config.toml`) and `DSSI_*` env overrides. |
+| `src/config/schema.rs` | `DssiConfig`, `GeneralConfig`, `PeerConfig`, `ScreenPosition`, `PeerPlatform`. |
+| `src/config/validate.rs` | Strict `[A-Za-z0-9._-]` shell-safety validation and numeric bounds checks. |
+| `src/domain/protocol.rs` | MIME selection, SHA-256 anti-loop digesting, `sensitive` guard, framed transfer (`EMPTY\n` / `DATA <mime> <len>\n<raw>`), multi-peer `lan-mouse` log parsing, and debouncing. |
+| `src/domain/env_probe.rs` | Dynamic UID, `PATH`, Wayland/X11 detection, and systemd/LaunchAgent/hotkey template rendering. |
+| `src/shell/ssh.rs` | Per-peer SSH `ControlMaster` (`$XDG_RUNTIME_DIR/dssi/ssh-<peer>.sock`). |
+| `src/shell/remote_scripts.rs` | POSIX scripts for Linux (Wayland/X11 + `systemctl --user`) and macOS (`pbcopy`/`pbpaste`/`osascript`/`pngpaste` + `launchctl`). |
+| `src/shell/clipboard.rs` | Local Wayland/X11 clipboard I/O and `wl-paste --watch` callback handler. |
+| `src/shell/notify.rs` | Best-effort `notify-send` -> `gdbus` -> `osascript` desktop notifications. |
+| `src/cli/control.rs` | `on`, `off`, `toggle`, `status [--json]`, and `autostart`. |
+| `src/cli/daemon.rs` | Synchronous `mpsc`-blocked supervisor (`0.0%` idle CPU) and clean `SIGINT`/`SIGTERM` teardown. |
+| `src/cli/init.rs` | `dssi init` config writer and `--bootstrap-remote` peer unit/LaunchAgent installer. |
+| `src/cli/doctor.rs` | `dssi doctor [--offline] [--json]` preflight diagnostics with `HOW TO FIX:` guidance. |
+| `src/cli/install.rs` | `dssi install [--autostart] [--print-hotkeys]` and `dssi uninstall`. |
 
 ## Adding a New Remote OS
 1. Add a variant to `PeerPlatform` (`src/config/schema.rs`) and `RemoteOs` (`src/shell/ssh.rs`).
 2. Add match arms in `src/shell/remote_scripts.rs` for start, stop, status, push, and pull.
-3. Cover the new script output in unit tests.
+3. Add script generation unit tests in `src/shell/remote_scripts.rs`.
