@@ -5,9 +5,6 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use signal_hook::consts::{SIGINT, SIGTERM};
-use signal_hook::iterator::Signals;
-
 use crate::config::{require_enabled_peers, MdsiConfig, PeerConfig};
 use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
@@ -80,13 +77,8 @@ fn reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn select_peer<'a>(peers: &[&'a PeerConfig], idx: Option<usize>) -> Option<&'a PeerConfig> {
-    idx.and_then(|i| peers.get(i).copied())
-        .or_else(|| peers.first().copied())
-}
-
 fn start_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
-    for peer in peers {
+    for peer in peers.iter().filter(|p| p.manage_remote_service) {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
             if mux.ensure_master().is_ok() {
                 if let Ok(os) = mux.detect_remote_os(peer.platform) {
@@ -100,7 +92,7 @@ fn start_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
 fn stop_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
     for peer in peers {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
-            if mux.check_master() {
+            if peer.manage_remote_service && mux.check_master() {
                 if let Ok(os) = mux.detect_remote_os(peer.platform) {
                     let _ = mux.exec(remote_stop_cmd(os));
                 }
@@ -123,7 +115,7 @@ fn spawn_wayland_watchers(cfg: &MdsiConfig, session: &DisplaySession) -> Vec<Chi
     watchers
 }
 
-/// Runs the foreground `mdsi daemon` supervisor (`0.0%` idle CPU via `mpsc::Receiver::recv`).
+/// Runs the foreground `mdsi daemon` supervisor across Linux, macOS, and Windows.
 pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let peers = require_enabled_peers(cfg)?;
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
@@ -154,28 +146,33 @@ pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     if let Some(stderr) = lan_mouse.stderr.take() {
         spawn_log_reader(stderr, tx.clone(), false);
     }
-
     let watchers = spawn_wayland_watchers(cfg, &session);
 
-    if let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) {
-        thread::spawn(move || {
-            if signals.forever().next().is_some() {
-                let _ = tx.send(DaemonEvent::Shutdown);
-            }
-        });
-    }
+    let sig_tx = tx;
+    let _ = ctrlc::set_handler(move || {
+        let _ = sig_tx.send(DaemonEvent::Shutdown);
+    });
 
+    let mut last_active_peer: usize = 0;
     let mut debouncer = EdgeDebouncer::new(cfg.general.edge_debounce_ms);
     while let Ok(ev) = rx.recv() {
         match ev {
             DaemonEvent::Edge(sig) if debouncer.allow(sig.direction, now_millis()) => {
-                if let Some(peer) = select_peer(&peers, sig.peer_index) {
-                    match sig.direction {
-                        EdgeDirection::EnteredRemote => {
-                            let _ = push_local_to_peer(cfg, peer);
-                        }
-                        EdgeDirection::ReturnedLocal => {
-                            let _ = pull_peer_to_local(cfg, peer);
+                if let Some(idx) = sig.peer_index {
+                    if idx < peers.len() {
+                        last_active_peer = idx;
+                    }
+                }
+                let target_idx = sig.peer_index.unwrap_or(last_active_peer);
+                if let Some(peer) = peers.get(target_idx).copied() {
+                    if peer.clipboard_enabled {
+                        match sig.direction {
+                            EdgeDirection::EnteredRemote => {
+                                let _ = push_local_to_peer(cfg, peer);
+                            }
+                            EdgeDirection::ReturnedLocal => {
+                                let _ = pull_peer_to_local(cfg, peer);
+                            }
                         }
                     }
                 }

@@ -10,6 +10,7 @@ use mdsi::cli::daemon::run_daemon;
 use mdsi::cli::doctor::{cmd_doctor, DoctorOptions};
 use mdsi::cli::init::{cmd_init, InitOptions};
 use mdsi::cli::install::{cmd_install, cmd_uninstall, InstallOptions};
+use mdsi::cli::peers::{cmd_peer_list, cmd_peer_remove, cmd_peer_set_enabled, cmd_sync_lan_mouse};
 use mdsi::config::{load_config, require_enabled_peers, MdsiConfig, PeerConfig};
 use mdsi::domain::protocol::MimeKind;
 use mdsi::error::MdsiError;
@@ -95,6 +96,13 @@ enum Commands {
     },
     /// Remove `mdsi.service`.
     Uninstall,
+    /// Manage configured remote desktops (`list`, `enable`, `disable`, `remove`).
+    Peer {
+        #[command(subcommand)]
+        action: PeerCommands,
+    },
+    /// Sync enabled `[[peers]]` into `lan-mouse` `config.toml` (preserving fingerprints).
+    SyncLanMouse,
     /// Run the foreground daemon supervisor (used by systemd).
     Daemon,
     /// Internal callback invoked by `wl-paste --watch`.
@@ -102,6 +110,21 @@ enum Commands {
         #[arg(long)]
         mime: String,
     },
+}
+
+#[derive(Subcommand)]
+enum PeerCommands {
+    /// List all configured desktops (unlimited).
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable a peer by name.
+    Enable { name: String },
+    /// Disable a peer by name.
+    Disable { name: String },
+    /// Remove a peer by name.
+    Remove { name: String },
 }
 
 fn find_peer<'a>(cfg: &'a MdsiConfig, name: Option<&str>) -> Result<&'a PeerConfig, MdsiError> {
@@ -146,6 +169,15 @@ fn dispatch_with_config(cfg: &MdsiConfig, command: Commands) -> Result<bool, Mds
         })
         .map(|()| true),
         Commands::Uninstall => cmd_uninstall().map(|()| true),
+        Commands::SyncLanMouse => cmd_sync_lan_mouse(cfg).map(|()| true),
+        Commands::Peer { action } => match action {
+            PeerCommands::List { json } => cmd_peer_list(cfg, json).map(|()| true),
+            PeerCommands::Enable { name } => cmd_peer_set_enabled(None, &name, true).map(|()| true),
+            PeerCommands::Disable { name } => {
+                cmd_peer_set_enabled(None, &name, false).map(|()| true)
+            }
+            PeerCommands::Remove { name } => cmd_peer_remove(None, &name).map(|()| true),
+        },
         Commands::Daemon => run_daemon(cfg).map(|()| true),
         Commands::ClipEvent { mime } => {
             let kind = MimeKind::parse(&mime)

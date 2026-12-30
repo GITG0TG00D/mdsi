@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,8 @@ use crate::error::MdsiError;
 pub enum DisplaySession {
     Wayland { socket: String },
     X11 { display: String },
+    MacosNative,
+    WindowsNative,
     Headless,
 }
 
@@ -43,12 +46,15 @@ pub fn resolve_runtime_dir(xdg_env: Option<&str>, uid: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{uid}"))
 }
 
-/// Ensures `$XDG_RUNTIME_DIR/mdsi` exists with `0700` permissions.
+/// Ensures `$XDG_RUNTIME_DIR/mdsi` exists (`0700` on Unix) and returns its path.
 pub fn ensure_state_dir() -> Result<PathBuf, MdsiError> {
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
     let dir = resolve_runtime_dir(xdg.as_deref(), current_uid()).join("mdsi");
     fs::create_dir_all(&dir)?;
-    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    #[cfg(unix)]
+    {
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     Ok(dir)
 }
 
@@ -90,6 +96,12 @@ pub fn detect_display_session(
         }
     }
 
+    if cfg!(target_os = "macos") {
+        return DisplaySession::MacosNative;
+    }
+    if cfg!(target_os = "windows") {
+        return DisplaySession::WindowsNative;
+    }
     DisplaySession::Headless
 }
 

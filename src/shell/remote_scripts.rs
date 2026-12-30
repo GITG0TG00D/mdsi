@@ -9,6 +9,7 @@ pub fn remote_start_cmd(os: RemoteOs) -> &'static str {
             "launchctl start io.mdsi.lan-mouse 2>/dev/null || \
              launchctl load -w ~/Library/LaunchAgents/io.mdsi.lan-mouse.plist 2>/dev/null"
         }
+        RemoteOs::Windows => "schtasks /Run /TN \"MDSI-LanMouse\" >NUL 2>&1",
     }
 }
 
@@ -20,6 +21,7 @@ pub fn remote_stop_cmd(os: RemoteOs) -> &'static str {
             "launchctl stop io.mdsi.lan-mouse 2>/dev/null; \
              pkill -x lan-mouse 2>/dev/null || true"
         }
+        RemoteOs::Windows => "taskkill /IM lan-mouse.exe /F >NUL 2>&1 || exit /b 0",
     }
 }
 
@@ -28,6 +30,10 @@ pub fn remote_is_active_cmd(os: RemoteOs) -> &'static str {
     match os {
         RemoteOs::Linux => "systemctl --user is-active lan-mouse.service",
         RemoteOs::Macos => "pgrep -x lan-mouse >/dev/null 2>&1 && echo active || echo inactive",
+        RemoteOs::Windows => {
+            "powershell -NoProfile -NonInteractive -Command \
+             \"if (Get-Process lan-mouse -ErrorAction SilentlyContinue) { 'active' } else { 'inactive' }\""
+        }
     }
 }
 
@@ -57,6 +63,22 @@ pub fn remote_push_script(os: RemoteOs, mime: MimeKind) -> String {
                 "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-clip.$$\"; cat > \"$F\" && \
                  osascript -e \"set the clipboard to (read (POSIX file \\\"$F\\\") as «class PNGf»)\" >/dev/null 2>&1; \
                  rm -f \"$F\""
+                    .to_string()
+            }
+        },
+        RemoteOs::Windows => match mime {
+            MimeKind::TextUtf8 => {
+                "powershell -NoProfile -NonInteractive -Command \
+                 \"[Console]::InputEncoding=[Text.Encoding]::UTF8; \
+                 $t=[Console]::In.ReadToEnd(); Set-Clipboard -Value $t\""
+                    .to_string()
+            }
+            MimeKind::ImagePng => {
+                "powershell -NoProfile -NonInteractive -Command \
+                 \"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+                 $ms=New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); \
+                 $ms.Position=0; $img=[Drawing.Image]::FromStream($ms); \
+                 [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose(); $ms.Dispose()\""
                     .to_string()
             }
         },
@@ -98,6 +120,22 @@ pub fn remote_pull_script(os: RemoteOs) -> &'static str {
              if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
              printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\""
         }
+        RemoteOs::Windows => {
+            "powershell -NoProfile -NonInteractive -Command \
+             \"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+             $out=[Console]::OpenStandardOutput(); \
+             if ([Windows.Forms.Clipboard]::ContainsImage()) { \
+               $img=[Windows.Forms.Clipboard]::GetImage(); $ms=New-Object IO.MemoryStream; \
+               $img.Save($ms,[Drawing.Imaging.ImageFormat]::Png); $b=$ms.ToArray(); \
+               $h=[Text.Encoding]::ASCII.GetBytes('DATA image/png '+$b.Length+\"`n\"); \
+               $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length); \
+               $img.Dispose(); $ms.Dispose(); exit 0 } \
+             $t=Get-Clipboard -Raw -ErrorAction SilentlyContinue; \
+             if (-not $t) { $e=[Text.Encoding]::ASCII.GetBytes(\"EMPTY`n\"); $out.Write($e,0,$e.Length); exit 0 } \
+             $b=[Text.Encoding]::UTF8.GetBytes($t); \
+             $h=[Text.Encoding]::ASCII.GetBytes('DATA text/plain;charset=utf-8 '+$b.Length+\"`n\"); \
+             $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length)\""
+        }
     }
 }
 
@@ -106,7 +144,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_linux_and_macos_scripts() {
+    fn generates_linux_macos_and_windows_scripts() {
         let mac_png = remote_push_script(RemoteOs::Macos, MimeKind::ImagePng);
         assert!(mac_png.contains("osascript"));
         assert!(mac_png.contains("PNGf"));
@@ -116,7 +154,13 @@ mod tests {
         assert!(lin_text.contains("xclip"));
         assert!(lin_text.contains("xsel"));
 
+        let win_text = remote_push_script(RemoteOs::Windows, MimeKind::TextUtf8);
+        assert!(win_text.contains("Set-Clipboard"));
+        let win_png = remote_push_script(RemoteOs::Windows, MimeKind::ImagePng);
+        assert!(win_png.contains("Windows.Forms.Clipboard"));
+
         assert!(remote_start_cmd(RemoteOs::Macos).contains("launchctl"));
+        assert!(remote_start_cmd(RemoteOs::Windows).contains("schtasks"));
         assert!(remote_stop_cmd(RemoteOs::Linux).contains("systemctl --user stop"));
     }
 }

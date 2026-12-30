@@ -85,6 +85,12 @@ fn prop_003_and_prop_005_mime_session_and_validation() {
             position: ScreenPosition::Left,
             platform: PeerPlatform::Macos,
             enabled: true,
+            ips: Vec::new(),
+            ssh_identity_file: None,
+            clipboard_enabled: true,
+            manage_remote_service: true,
+            activate_on_startup: true,
+            enter_hook: None,
         }],
     };
     assert!(validate_config(&bad_cfg).is_err());
