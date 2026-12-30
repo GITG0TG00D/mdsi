@@ -1,16 +1,16 @@
 [package]
-name = "dssi"
+name = "mdsi"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Dual Setup, Single Input — zero-idle-RAM software KVM controller and cross-platform Wayland/X11/macOS clipboard bridge"
+description = "Multi Desktop, Single Input — zero-idle-RAM software KVM controller and cross-platform Wayland/X11/macOS clipboard bridge"
 
 [lib]
-name = "dssi"
+name = "mdsi"
 path = "src/lib.rs"
 
 [[bin]]
-name = "dssi"
+name = "mdsi"
 path = "src/main.rs"
 
 [dependencies]

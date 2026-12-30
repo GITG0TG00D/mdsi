@@ -5,24 +5,24 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use dssi::cli::control::{cmd_autostart, cmd_off, cmd_on, cmd_status, cmd_toggle, StatusOptions};
-use dssi::cli::daemon::run_daemon;
-use dssi::cli::doctor::{cmd_doctor, DoctorOptions};
-use dssi::cli::init::{cmd_init, InitOptions};
-use dssi::cli::install::{cmd_install, cmd_uninstall, InstallOptions};
-use dssi::config::{load_config, require_enabled_peers, DssiConfig, PeerConfig};
-use dssi::domain::protocol::MimeKind;
-use dssi::error::DssiError;
-use dssi::shell::clipboard::{handle_watch_clip_event, pull_peer_to_local, push_local_to_peer};
+use mdsi::cli::control::{cmd_autostart, cmd_off, cmd_on, cmd_status, cmd_toggle, StatusOptions};
+use mdsi::cli::daemon::run_daemon;
+use mdsi::cli::doctor::{cmd_doctor, DoctorOptions};
+use mdsi::cli::init::{cmd_init, InitOptions};
+use mdsi::cli::install::{cmd_install, cmd_uninstall, InstallOptions};
+use mdsi::config::{load_config, require_enabled_peers, MdsiConfig, PeerConfig};
+use mdsi::domain::protocol::MimeKind;
+use mdsi::error::MdsiError;
+use mdsi::shell::clipboard::{handle_watch_clip_event, pull_peer_to_local, push_local_to_peer};
 
 #[derive(Parser)]
 #[command(
-    name = "dssi",
+    name = "mdsi",
     version,
-    about = "Dual Setup, Single Input — zero-idle-RAM software KVM & clipboard bridge"
+    about = "Multi Desktop, Single Input — zero-idle-RAM software KVM & clipboard bridge"
 )]
 struct Cli {
-    /// Optional path to `dssi` TOML config file.
+    /// Optional path to `mdsi` TOML config file.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
@@ -36,7 +36,7 @@ enum Commands {
     On,
     /// Stop all KVM processes completely (0 MiB idle RAM).
     Off,
-    /// Toggle DSSI between ON and OFF.
+    /// Toggle MDSI between ON and OFF.
     Toggle,
     /// Show current status and local RSS footprint.
     Status {
@@ -57,7 +57,7 @@ enum Commands {
     },
     /// Manage boot autostart (`on`, `off`, or `status`).
     Autostart { action: String },
-    /// Create or update a peer in `dssi` config.toml.
+    /// Create or update a peer in `mdsi` config.toml.
     Init {
         #[arg(long)]
         host: String,
@@ -86,14 +86,14 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Install `dssi.service` and print desktop hotkey snippets.
+    /// Install `mdsi.service` and print desktop hotkey snippets.
     Install {
         #[arg(long)]
         autostart: bool,
         #[arg(long)]
         print_hotkeys: bool,
     },
-    /// Remove `dssi.service`.
+    /// Remove `mdsi.service`.
     Uninstall,
     /// Run the foreground daemon supervisor (used by systemd).
     Daemon,
@@ -104,18 +104,18 @@ enum Commands {
     },
 }
 
-fn find_peer<'a>(cfg: &'a DssiConfig, name: Option<&str>) -> Result<&'a PeerConfig, DssiError> {
+fn find_peer<'a>(cfg: &'a MdsiConfig, name: Option<&str>) -> Result<&'a PeerConfig, MdsiError> {
     let enabled = require_enabled_peers(cfg)?;
     match name {
         Some(target) => enabled
             .into_iter()
             .find(|p| p.name == target)
-            .ok_or_else(|| DssiError::Config(format!("enabled peer '{target}' not found"))),
+            .ok_or_else(|| MdsiError::Config(format!("enabled peer '{target}' not found"))),
         None => Ok(enabled[0]),
     }
 }
 
-fn dispatch_with_config(cfg: &DssiConfig, command: Commands) -> Result<bool, DssiError> {
+fn dispatch_with_config(cfg: &MdsiConfig, command: Commands) -> Result<bool, MdsiError> {
     match command {
         Commands::On => cmd_on(cfg).map(|()| true),
         Commands::Off => cmd_off(cfg).map(|()| true),
@@ -149,7 +149,7 @@ fn dispatch_with_config(cfg: &DssiConfig, command: Commands) -> Result<bool, Dss
         Commands::Daemon => run_daemon(cfg).map(|()| true),
         Commands::ClipEvent { mime } => {
             let kind = MimeKind::parse(&mime)
-                .ok_or_else(|| DssiError::Config(format!("unsupported mime '{mime}'")))?;
+                .ok_or_else(|| MdsiError::Config(format!("unsupported mime '{mime}'")))?;
             let _ = handle_watch_clip_event(cfg, kind)?;
             Ok(true)
         }
@@ -157,7 +157,7 @@ fn dispatch_with_config(cfg: &DssiConfig, command: Commands) -> Result<bool, Dss
     }
 }
 
-fn dispatch(cli: Cli) -> Result<bool, DssiError> {
+fn dispatch(cli: Cli) -> Result<bool, MdsiError> {
     if let Commands::Init {
         host,
         name,

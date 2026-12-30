@@ -1,13 +1,13 @@
-use dssi::config::{
-    validate_config, DssiConfig, GeneralConfig, PeerConfig, PeerPlatform, ScreenPosition,
+use mdsi::config::{
+    validate_config, GeneralConfig, MdsiConfig, PeerConfig, PeerPlatform, ScreenPosition,
     DEFAULT_LAN_MOUSE_PORT, DEFAULT_SSH_PORT, MAX_ALLOWED_CLIPBOARD_BYTES,
 };
-use dssi::domain::env_probe::{detect_display_session, DisplaySession};
-use dssi::domain::protocol::{
+use mdsi::domain::env_probe::{detect_display_session, DisplaySession};
+use mdsi::domain::protocol::{
     compute_clip_digest, decode_clip_frame, encode_clip_frame, select_best_mime,
     should_sync_clipboard, EdgeDebouncer, EdgeDirection, MimeKind,
 };
-use dssi::error::DssiError;
+use mdsi::error::MdsiError;
 use proptest::prelude::*;
 use tempfile::tempdir;
 
@@ -26,7 +26,7 @@ proptest! {
 
         if !payload.is_empty() {
             let err = encode_clip_frame(mime, &payload, payload.len() - 1);
-            let is_too_large = matches!(err, Err(DssiError::PayloadTooLarge { .. }));
+            let is_too_large = matches!(err, Err(MdsiError::PayloadTooLarge { .. }));
             prop_assert!(is_too_large);
         }
     }
@@ -71,7 +71,7 @@ fn prop_003_and_prop_005_mime_session_and_validation() {
             display: ":1".to_string()
         }
     );
-    let bad_cfg = DssiConfig {
+    let bad_cfg = MdsiConfig {
         general: GeneralConfig {
             max_clipboard_bytes: MAX_ALLOWED_CLIPBOARD_BYTES + 1,
             ..Default::default()

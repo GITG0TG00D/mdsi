@@ -6,67 +6,67 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use schema::{
-    DssiConfig, GeneralConfig, PeerConfig, PeerPlatform, ScreenPosition, DEFAULT_EDGE_DEBOUNCE_MS,
+    GeneralConfig, MdsiConfig, PeerConfig, PeerPlatform, ScreenPosition, DEFAULT_EDGE_DEBOUNCE_MS,
     DEFAULT_LAN_MOUSE_PORT, DEFAULT_MAX_CLIPBOARD_BYTES, DEFAULT_SSH_CONNECT_TIMEOUT_SECS,
     DEFAULT_SSH_PORT, MAX_ALLOWED_CLIPBOARD_BYTES,
 };
 pub use validate::{require_enabled_peers, validate_config, validate_peer, validate_safe_token};
 
-use crate::error::DssiError;
+use crate::error::MdsiError;
 
-/// Returns the default config file path (`$XDG_CONFIG_HOME/dssi/config.toml`).
+/// Returns the default config file path (`$XDG_CONFIG_HOME/mdsi/config.toml`).
 pub fn default_config_path() -> PathBuf {
     if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
         if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("dssi").join("config.toml");
+            return PathBuf::from(xdg).join("mdsi").join("config.toml");
         }
     }
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".config")
-        .join("dssi")
+        .join("mdsi")
         .join("config.toml")
 }
 
-/// Loads `DssiConfig` from an optional TOML path, applies `DSSI_*` env overrides, and validates.
-pub fn load_config(path: Option<&Path>) -> Result<DssiConfig, DssiError> {
+/// Loads `MdsiConfig` from an optional TOML path, applies `MDSI_*` env overrides, and validates.
+pub fn load_config(path: Option<&Path>) -> Result<MdsiConfig, MdsiError> {
     let target = path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_config_path);
     let parsed = if target.exists() {
         let raw = fs::read_to_string(&target)?;
-        toml::from_str::<DssiConfig>(&raw).map_err(|e| DssiError::Config(e.to_string()))?
+        toml::from_str::<MdsiConfig>(&raw).map_err(|e| MdsiError::Config(e.to_string()))?
     } else {
-        DssiConfig::default()
+        MdsiConfig::default()
     };
     let cfg = apply_env_overrides(parsed);
     validate_config(&cfg)?;
     Ok(cfg)
 }
 
-/// Saves a validated `DssiConfig` to disk as pretty TOML.
-pub fn save_config(path: &Path, cfg: &DssiConfig) -> Result<(), DssiError> {
+/// Saves a validated `MdsiConfig` to disk as pretty TOML.
+pub fn save_config(path: &Path, cfg: &MdsiConfig) -> Result<(), MdsiError> {
     validate_config(cfg)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let raw = toml::to_string_pretty(cfg).map_err(|e| DssiError::Config(e.to_string()))?;
+    let raw = toml::to_string_pretty(cfg).map_err(|e| MdsiError::Config(e.to_string()))?;
     fs::write(path, raw)?;
     Ok(())
 }
 
-fn apply_env_overrides(mut cfg: DssiConfig) -> DssiConfig {
-    if let Ok(v) = env::var("DSSI_SSH_TIMEOUT_SECS") {
+fn apply_env_overrides(mut cfg: MdsiConfig) -> MdsiConfig {
+    if let Ok(v) = env::var("MDSI_SSH_TIMEOUT_SECS") {
         if let Ok(parsed) = v.parse::<u64>() {
             cfg.general.ssh_connect_timeout_secs = parsed;
         }
     }
-    if let Ok(v) = env::var("DSSI_MAX_CLIPBOARD_BYTES") {
+    if let Ok(v) = env::var("MDSI_MAX_CLIPBOARD_BYTES") {
         if let Ok(parsed) = v.parse::<usize>() {
             cfg.general.max_clipboard_bytes = parsed;
         }
     }
-    if let Ok(v) = env::var("DSSI_NOTIFY") {
+    if let Ok(v) = env::var("MDSI_NOTIFY") {
         if let Ok(parsed) = v.parse::<bool>() {
             cfg.general.notify = parsed;
         }
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn validates_multi_peer_config_and_rejects_duplicates() {
-        let ok = DssiConfig {
+        let ok = MdsiConfig {
             general: GeneralConfig::default(),
             peers: vec![
                 sample_peer("linux-box", "192.0.2.10"),
@@ -102,7 +102,7 @@ mod tests {
         };
         assert!(validate_config(&ok).is_ok());
 
-        let dup = DssiConfig {
+        let dup = MdsiConfig {
             general: GeneralConfig::default(),
             peers: vec![
                 sample_peer("same", "192.0.2.10"),

@@ -8,13 +8,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
-use crate::config::{require_enabled_peers, DssiConfig, PeerConfig};
+use crate::config::{require_enabled_peers, MdsiConfig, PeerConfig};
 use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
     resolve_runtime_dir, DisplaySession,
 };
 use crate::domain::protocol::{classify_lan_mouse_log, EdgeDebouncer, EdgeDirection, EdgeSignal};
-use crate::error::DssiError;
+use crate::error::MdsiError;
 use crate::shell::clipboard::{pull_peer_to_local, push_local_to_peer};
 use crate::shell::remote_scripts::{remote_start_cmd, remote_stop_cmd};
 use crate::shell::ssh::SshMux;
@@ -57,7 +57,7 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(
     });
 }
 
-fn spawn_wayland_watcher(cfg: &DssiConfig, socket: &str, mime: &str) -> Option<Child> {
+fn spawn_wayland_watcher(cfg: &MdsiConfig, socket: &str, mime: &str) -> Option<Child> {
     let exe = env::current_exe().ok()?;
     let wp = resolve_bin(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
@@ -85,7 +85,7 @@ fn select_peer<'a>(peers: &[&'a PeerConfig], idx: Option<usize>) -> Option<&'a P
         .or_else(|| peers.first().copied())
 }
 
-fn start_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
+fn start_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
     for peer in peers {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
             if mux.ensure_master().is_ok() {
@@ -97,7 +97,7 @@ fn start_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
     }
 }
 
-fn stop_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
+fn stop_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
     for peer in peers {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
             if mux.check_master() {
@@ -110,7 +110,7 @@ fn stop_remote_peers(cfg: &DssiConfig, peers: &[&PeerConfig]) {
     }
 }
 
-fn spawn_wayland_watchers(cfg: &DssiConfig, session: &DisplaySession) -> Vec<Child> {
+fn spawn_wayland_watchers(cfg: &MdsiConfig, session: &DisplaySession) -> Vec<Child> {
     let mut watchers = Vec::new();
     if let DisplaySession::Wayland { ref socket } = session {
         if let Some(w) = spawn_wayland_watcher(cfg, socket, "text/plain;charset=utf-8") {
@@ -123,8 +123,8 @@ fn spawn_wayland_watchers(cfg: &DssiConfig, session: &DisplaySession) -> Vec<Chi
     watchers
 }
 
-/// Runs the foreground `dssi daemon` supervisor (`0.0%` idle CPU via `mpsc::Receiver::recv`).
-pub fn run_daemon(cfg: &DssiConfig) -> Result<(), DssiError> {
+/// Runs the foreground `mdsi daemon` supervisor (`0.0%` idle CPU via `mpsc::Receiver::recv`).
+pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let peers = require_enabled_peers(cfg)?;
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
     let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());

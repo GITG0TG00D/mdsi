@@ -1,5 +1,5 @@
-# DSSI (Dual Setup, Single Input) — Sample Configuration
-# Place at: ~/.config/dssi/config.toml (or pass --config <PATH>)
+# MDSI (Multi Desktop, Single Input) — Sample Configuration
+# Place at: ~/.config/mdsi/config.toml (or pass --config <PATH>)
 
 [general]
 ssh_connect_timeout_secs = 3

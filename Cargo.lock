@@ -236,21 +236,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dssi"
-version = "0.1.0"
-dependencies = [
- "clap",
- "proptest",
- "serde",
- "serde_json",
- "sha2",
- "signal-hook",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -345,6 +330,21 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "mdsi"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
 
 [[package]]
 name = "memchr"

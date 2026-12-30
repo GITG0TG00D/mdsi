@@ -1,16 +1,16 @@
 use std::path::Path;
 
 use crate::config::{
-    default_config_path, load_config, save_config, validate_peer, DssiConfig, PeerConfig,
+    default_config_path, load_config, save_config, validate_peer, MdsiConfig, PeerConfig,
     PeerPlatform, ScreenPosition,
 };
 use crate::domain::env_probe::{
     render_lan_mouse_clients_toml, render_macos_launch_agent, render_remote_linux_lan_mouse_unit,
 };
-use crate::error::DssiError;
+use crate::error::MdsiError;
 use crate::shell::ssh::{RemoteOs, SshMux};
 
-/// Options for `dssi init`.
+/// Options for `mdsi init`.
 #[derive(Debug, Clone)]
 pub struct InitOptions {
     pub host: String,
@@ -33,10 +33,10 @@ fn split_user_host(raw: &str) -> (Option<String>, String) {
 }
 
 fn bootstrap_peer_service(
-    cfg: &DssiConfig,
+    cfg: &MdsiConfig,
     peer: &PeerConfig,
     force: bool,
-) -> Result<(), DssiError> {
+) -> Result<(), MdsiError> {
     let mux = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs)?;
     mux.ensure_master()?;
     let os = mux.detect_remote_os(peer.platform)?;
@@ -59,12 +59,12 @@ fn bootstrap_peer_service(
             let plist = render_macos_launch_agent("/opt/homebrew/bin/lan-mouse");
             let guard = if force { "" } else { "[ ! -f \"$P\" ] && " };
             let cmd = format!(
-                "D=\"$HOME/Library/LaunchAgents\"; P=\"$D/io.dssi.lan-mouse.plist\"; \
+                "D=\"$HOME/Library/LaunchAgents\"; P=\"$D/io.mdsi.lan-mouse.plist\"; \
                  mkdir -p \"$D\" && {guard}cat > \"$P\" || true"
             );
             mux.pipe_in(&cmd, plist.as_bytes())?;
             println!(
-                "Bootstrapped ~/Library/LaunchAgents/io.dssi.lan-mouse.plist on {}",
+                "Bootstrapped ~/Library/LaunchAgents/io.mdsi.lan-mouse.plist on {}",
                 peer.ssh_target()
             );
         }
@@ -72,20 +72,20 @@ fn bootstrap_peer_service(
     Ok(())
 }
 
-/// Writes or updates a `dssi` TOML configuration file with a new peer.
-pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), DssiError> {
+/// Writes or updates a `mdsi` TOML configuration file with a new peer.
+pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), MdsiError> {
     let target = config_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_config_path);
     let (user, host) = split_user_host(&opts.host);
     let position = ScreenPosition::parse(&opts.position).ok_or_else(|| {
-        DssiError::Config(format!(
+        MdsiError::Config(format!(
             "invalid position '{}' (expected left|right|top|bottom)",
             opts.position
         ))
     })?;
     let platform = PeerPlatform::parse(&opts.platform).ok_or_else(|| {
-        DssiError::Config(format!(
+        MdsiError::Config(format!(
             "invalid platform '{}' (expected auto|linux|macos)",
             opts.platform
         ))
@@ -107,7 +107,7 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Dss
     let peer_snapshot = peer.clone();
     if let Some(existing) = cfg.peers.iter_mut().find(|p| p.name == peer.name) {
         if !opts.force {
-            return Err(DssiError::Config(format!(
+            return Err(MdsiError::Config(format!(
                 "peer '{}' already exists in {} (pass --force to overwrite)",
                 peer.name,
                 target.display()
@@ -119,7 +119,7 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Dss
     }
 
     save_config(&target, &cfg)?;
-    println!("Saved DSSI config to {}", target.display());
+    println!("Saved MDSI config to {}", target.display());
     if opts.bootstrap_remote {
         bootstrap_peer_service(&cfg, &peer_snapshot, opts.force)?;
     }
@@ -127,6 +127,6 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Dss
         println!("\n# Add to ~/.config/lan-mouse/config.toml:");
         print!("{}", render_lan_mouse_clients_toml(&cfg.peers));
     }
-    println!("Next: run 'dssi doctor --config {}'", target.display());
+    println!("Next: run 'mdsi doctor --config {}'", target.display());
     Ok(())
 }

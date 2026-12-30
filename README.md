@@ -1,8 +1,8 @@
-# DSSI — Dual Setup, Single Input
+# MDSI — Multi Desktop, Single Input
 
 **One mouse, one keyboard, and one shared clipboard across two computers — with `0 MiB` of background RAM when turned off.**
 
-DSSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on` / `off` / `toggle` controls and fast, bidirectional **text + PNG screenshot** clipboard sync over SSH.
+MDSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on` / `off` / `toggle` controls and fast, bidirectional **text + PNG screenshot** clipboard sync over SSH.
 
 - **OFF = `0 MiB` RAM / `0%` CPU** — stops local and remote `lan-mouse` services, closes SSH sockets, and completely removes screen-edge capture barriers until you turn it back on.
 - **No `ARG_MAX` limits, no cold-SSH lag** — streams raw bytes over a persistent SSH `ControlMaster` socket (`<15 ms` copy/paste).
@@ -11,7 +11,7 @@ DSSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on`
 
 ```mermaid
 flowchart LR
-    A["Machine A\nYour Main Linux PC\n(mouse + keyboard + dssi)"] <-->|"UDP 4242\nMouse & Keyboard (lan-mouse)"| B["Machine B\nSecond Linux PC, Server, or Mac"]
+    A["Machine A\nYour Main Linux PC\n(mouse + keyboard + mdsi)"] <-->|"UDP 4242\nMouse & Keyboard (lan-mouse)"| B["Machine B\nSecond Linux PC, Server, or Mac"]
     A <-->|"SSH ControlMaster\nText & PNG Clipboard"| B
 ```
 
@@ -60,25 +60,25 @@ On macOS, also enable **System Settings -> General -> Sharing -> Remote Login** 
 
 ---
 
-### Step 2: Build & Install `dssi` on Machine A
+### Step 2: Build & Install `mdsi` on Machine A
 
 ```bash
-git clone https://github.com/GITG0TG00D/dssi.git
-cd dssi
+git clone https://github.com/GITG0TG00D/mdsi.git
+cd mdsi
 cargo install --path .
 ```
 
-Make sure Cargo's bin folder is on your `PATH` (if `dssi --version` says `command not found`, run this and add it to `~/.bashrc` or `~/.zshrc`):
+Make sure Cargo's bin folder is on your `PATH` (if `mdsi --version` says `command not found`, run this and add it to `~/.bashrc` or `~/.zshrc`):
 ```bash
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-dssi --version
+mdsi --version
 ```
 
 ---
 
 ### Step 3: Set Up Passwordless SSH (Machine A -> Machine B)
 
-DSSI uses SSH behind the scenes for fast, encrypted clipboard sync and turning Machine B's `lan-mouse` on/off.
+MDSI uses SSH behind the scenes for fast, encrypted clipboard sync and turning Machine B's `lan-mouse` on/off.
 
 1. **Find Machine B's IP address:**
    - On Linux: `hostname -I` (use the first address, e.g. `192.0.2.10`)
@@ -112,26 +112,26 @@ DSSI uses SSH behind the scenes for fast, encrypted clipboard sync and turning M
      ```bash
      sudo firewall-cmd --add-port=4242/udp --permanent && sudo firewall-cmd --reload
      ```
-2. **Authorize fingerprints once:** Run `lan-mouse` on both machines briefly (or use `lan-mouse cli authorize-key <fingerprint>`) so each machine trusts the other's certificate. Once authorized, close them — DSSI will manage them from here on out.
+2. **Authorize fingerprints once:** Run `lan-mouse` on both machines briefly (or use `lan-mouse cli authorize-key <fingerprint>`) so each machine trusts the other's certificate. Once authorized, close them — MDSI will manage them from here on out.
 
 ---
 
-### Step 5: Initialize, Check, & Install DSSI on Machine A
+### Step 5: Initialize, Check, & Install MDSI on Machine A
 
 Replace `youruser@192.0.2.10` with Machine B's real user and IP, and choose which side of your desk Machine B sits on (`left`, `right`, `top`, or `bottom`):
 
 ```bash
-# 1. Create ~/.config/dssi/config.toml and install the disabled-by-default service on Machine B
-dssi init --host youruser@192.0.2.10 --position right --print-lan-mouse --bootstrap-remote
+# 1. Create ~/.config/mdsi/config.toml and install the disabled-by-default service on Machine B
+mdsi init --host youruser@192.0.2.10 --position right --print-lan-mouse --bootstrap-remote
 
 # 2. Verify everything works (checks config, display session, binaries, and SSH!)
-dssi doctor
+mdsi doctor
 
-# 3. Install ~/.config/systemd/user/dssi.service on Machine A (defaults to OFF at boot)
-dssi install
+# 3. Install ~/.config/systemd/user/mdsi.service on Machine A (defaults to OFF at boot)
+mdsi install
 ```
 
-Healthy `dssi doctor` output looks like:
+Healthy `mdsi doctor` output looks like:
 ```text
 [Pass] config_validation: valid config with 1 enabled peer(s)
 [Pass] display_session: Wayland session detected (wayland-1)
@@ -139,28 +139,28 @@ Healthy `dssi doctor` output looks like:
 [Pass] clipboard_tools: wl-copy and wl-paste found
 [Pass] peer_ssh: youruser@192.0.2.10 reachable (Linux)
 ```
-If anything says `[Fail]`, `dssi doctor` prints an exact **`HOW TO FIX:`** line right beneath it.
+If anything says `[Fail]`, `mdsi doctor` prints an exact **`HOW TO FIX:`** line right beneath it.
 
 ---
 
 ### Step 6: Bind a Toggle Shortcut (`Super+Shift+K`)
 
-`dssi install` prints copy-paste hotkey configs for your desktop. Here's where to put them:
+`mdsi install` prints copy-paste hotkey configs for your desktop. Here's where to put them:
 
 - **Pop!_OS COSMIC:** `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`
   ```ron
-  (modifiers: [Super, Shift], key: "k"): Spawn("/home/you/.local/bin/dssi toggle"),
+  (modifiers: [Super, Shift], key: "k"): Spawn("/home/you/.local/bin/mdsi toggle"),
   ```
 - **Hyprland (`~/.config/hypr/hyprland.conf`):**
   ```conf
-  bind = SUPER SHIFT, K, exec, dssi toggle
+  bind = SUPER SHIFT, K, exec, mdsi toggle
   ```
 - **Sway (`~/.config/sway/config`):**
   ```conf
-  bindsym $mod+Shift+k exec dssi toggle
+  bindsym $mod+Shift+k exec mdsi toggle
   ```
-- **GNOME (Ubuntu / Fedora):** *Settings -> Keyboard -> View and Customize Shortcuts -> Custom Shortcuts -> `+`* -> Command: `dssi toggle`, Shortcut: `Super+Shift+K`.
-- **KDE Plasma:** *System Settings -> Keyboard -> Shortcuts -> Add New -> Command or Script* -> `dssi toggle`, Shortcut: `Meta+Shift+K`.
+- **GNOME (Ubuntu / Fedora):** *Settings -> Keyboard -> View and Customize Shortcuts -> Custom Shortcuts -> `+`* -> Command: `mdsi toggle`, Shortcut: `Super+Shift+K`.
+- **KDE Plasma:** *System Settings -> Keyboard -> Shortcuts -> Add New -> Command or Script* -> `mdsi toggle`, Shortcut: `Meta+Shift+K`.
 
 ---
 
@@ -168,29 +168,29 @@ If anything says `[Fail]`, `dssi doctor` prints an exact **`HOW TO FIX:`** line 
 
 | Command | What It Does |
 | :--- | :--- |
-| `dssi toggle` | Toggle ON/OFF (great for hotkeys) |
-| `dssi on` | Start daemon, SSH mux, remote `lan-mouse`, and clipboard watchers |
-| `dssi off` | Stop everything (**`0 MiB` RAM / `0%` CPU**) |
-| `dssi status` | Show ON/OFF state, autostart, local RSS, and peer SSH status (`--json` supported) |
-| `dssi push` | Manually push your clipboard to Machine B (`--peer <name>` for multi-peer) |
-| `dssi pull` | Manually pull Machine B's clipboard to Machine A (`--peer <name>`) |
-| `dssi autostart on\|off\|status` | Enable/disable starting at login (default: `off`) |
-| `dssi doctor [--offline] [--json]` | Run preflight diagnostics with `HOW TO FIX:` hints |
-| `dssi install [--autostart] [--print-hotkeys]` | Install `dssi.service` and print hotkey snippets |
-| `dssi uninstall` | Stop, disable, and remove `dssi.service` |
+| `mdsi toggle` | Toggle ON/OFF (great for hotkeys) |
+| `mdsi on` | Start daemon, SSH mux, remote `lan-mouse`, and clipboard watchers |
+| `mdsi off` | Stop everything (**`0 MiB` RAM / `0%` CPU**) |
+| `mdsi status` | Show ON/OFF state, autostart, local RSS, and peer SSH status (`--json` supported) |
+| `mdsi push` | Manually push your clipboard to Machine B (`--peer <name>` for multi-peer) |
+| `mdsi pull` | Manually pull Machine B's clipboard to Machine A (`--peer <name>`) |
+| `mdsi autostart on\|off\|status` | Enable/disable starting at login (default: `off`) |
+| `mdsi doctor [--offline] [--json]` | Run preflight diagnostics with `HOW TO FIX:` hints |
+| `mdsi install [--autostart] [--print-hotkeys]` | Install `mdsi.service` and print hotkey snippets |
+| `mdsi uninstall` | Stop, disable, and remove `mdsi.service` |
 
 ---
 
 ## Multi-Machine Example
 
-Want a Linux server on your right **and** a Mac mini on your left? Just add multiple `[[peers]]` entries in `~/.config/dssi/config.toml` (or run `dssi init` twice with different `--name` flags):
+Want a Linux server on your right **and** a Mac mini on your left? Just add multiple `[[peers]]` entries in `~/.config/mdsi/config.toml` (or run `mdsi init` twice with different `--name` flags):
 
 ```bash
-dssi init --name linux-box --host dev@192.0.2.10 --position right --platform linux
-dssi init --name mac-mini  --host dev@192.0.2.20 --position left  --platform macos
+mdsi init --name linux-box --host dev@192.0.2.10 --position right --platform linux
+mdsi init --name mac-mini  --host dev@192.0.2.20 --position left  --platform macos
 ```
 
-See [examples/dssi.toml](examples/dssi.toml) for a fully commented config file.
+See [examples/mdsi.toml](examples/mdsi.toml) for a fully commented config file.
 
 ---
 
@@ -198,11 +198,11 @@ See [examples/dssi.toml](examples/dssi.toml) for a fully commented config file.
 
 | Symptom | Quick Fix |
 | :--- | :--- |
-| `dssi: command not found` | Add `~/.cargo/bin` and `~/.local/bin` to your `PATH`. |
+| `mdsi: command not found` | Add `~/.cargo/bin` and `~/.local/bin` to your `PATH`. |
 | Cursor stops at screen edge | Allow `4242/udp` on Machine B and verify `lan-mouse` fingerprints are paired. |
-| `peer_ssh` fails in `dssi doctor` | Run `ssh -o BatchMode=yes user@host "echo OK"` and re-run `ssh-copy-id`. |
+| `peer_ssh` fails in `mdsi doctor` | Run `ssh -o BatchMode=yes user@host "echo OK"` and re-run `ssh-copy-id`. |
 | Copy/paste doesn't sync | Ensure `wl-clipboard` (Wayland) or `xclip` (X11) is installed on **both** machines. |
-| Not running after reboot | By design! DSSI defaults to OFF (`0 MiB`). Press `Super+Shift+K` or run `dssi autostart on`. |
+| Not running after reboot | By design! MDSI defaults to OFF (`0 MiB`). Press `Super+Shift+K` or run `mdsi autostart on`. |
 
 For detailed step-by-step fixes, see **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)**.
 
@@ -213,7 +213,7 @@ For detailed step-by-step fixes, see **[docs/TROUBLESHOOTING.md](docs/TROUBLESHO
 - [Troubleshooting Guide](docs/TROUBLESHOOTING.md)
 - [Architecture & Module Map](docs/ARCHITECTURE.md)
 - [Architecture Decision Records (ADRs)](docs/adr/)
-- [Sample Config (`examples/dssi.toml`)](examples/dssi.toml)
+- [Sample Config (`examples/mdsi.toml`)](examples/mdsi.toml)
 - [Contributing](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
 

@@ -1,8 +1,8 @@
-# TICKET-001: DSSI v0.1.0 — Open-Source Software KVM & Clipboard Bridge
+# TICKET-001: MDSI v0.1.0 — Open-Source Software KVM & Clipboard Bridge
 
 - **Status:** In Progress
 - **License:** `Apache-2.0`
-- **Target CLI:** `dssi` (**Dual Setup, Single Input**)
+- **Target CLI:** `mdsi` (**Multi Desktop, Single Input**)
 
 ## Problem Statement
 Engineers running a primary Linux workstation alongside a secondary Linux desktop/homelab or macOS machine need a lightweight software KVM that:

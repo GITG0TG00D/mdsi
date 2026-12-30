@@ -4,9 +4,9 @@ use tempfile::tempdir;
 
 #[test]
 fn e2e_init_doctor_and_print_hotkeys() {
-    let bin = env!("CARGO_BIN_EXE_dssi");
+    let bin = env!("CARGO_BIN_EXE_mdsi");
     let tmp = tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-    let cfg_path = tmp.path().join("dssi.toml");
+    let cfg_path = tmp.path().join("mdsi.toml");
 
     // 1. init rejects shell metacharacters
     let bad = Command::new(bin)

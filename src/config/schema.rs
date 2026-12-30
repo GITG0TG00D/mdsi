@@ -7,10 +7,10 @@ pub const DEFAULT_EDGE_DEBOUNCE_MS: u64 = 250;
 pub const DEFAULT_SSH_PORT: u16 = 22;
 pub const DEFAULT_LAN_MOUSE_PORT: u16 = 4242;
 
-/// Root configuration for `dssi` (`$XDG_CONFIG_HOME/dssi/config.toml`).
+/// Root configuration for `mdsi` (`$XDG_CONFIG_HOME/mdsi/config.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct DssiConfig {
+pub struct MdsiConfig {
     pub general: GeneralConfig,
     pub peers: Vec<PeerConfig>,
 }

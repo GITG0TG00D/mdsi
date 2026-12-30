@@ -1,7 +1,7 @@
-# Brainstorm Brief — `dssi`
+# Brainstorm Brief — `mdsi`
 
 - **Ticket:** `TICKET-001`
-- **Spec Slug:** `dssi`
+- **Spec Slug:** `mdsi`
 - **Workflow Variant:** `quick-spec`
 
 ## Bounded Contexts

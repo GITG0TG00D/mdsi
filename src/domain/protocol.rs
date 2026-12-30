@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use crate::error::DssiError;
+use crate::error::MdsiError;
 
 /// Supported clipboard MIME kinds for cross-platform sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,9 +101,9 @@ pub fn encode_clip_frame(
     mime: MimeKind,
     payload: &[u8],
     max_bytes: usize,
-) -> Result<Vec<u8>, DssiError> {
+) -> Result<Vec<u8>, MdsiError> {
     if payload.len() > max_bytes {
-        return Err(DssiError::PayloadTooLarge {
+        return Err(MdsiError::PayloadTooLarge {
             size: payload.len(),
             max: max_bytes,
         });
@@ -119,39 +119,39 @@ pub fn encode_clip_frame(
 pub fn decode_clip_frame(
     raw: &[u8],
     max_bytes: usize,
-) -> Result<Option<(MimeKind, Vec<u8>)>, DssiError> {
+) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
     if raw == b"EMPTY\n" || raw == b"EMPTY" || raw.is_empty() {
         return Ok(None);
     }
     let Some(nl_pos) = raw.iter().position(|&b| b == b'\n') else {
-        return Err(DssiError::Protocol("missing frame header newline".into()));
+        return Err(MdsiError::Protocol("missing frame header newline".into()));
     };
     let header = std::str::from_utf8(&raw[..nl_pos])
-        .map_err(|_| DssiError::Protocol("non-UTF-8 frame header".into()))?;
+        .map_err(|_| MdsiError::Protocol("non-UTF-8 frame header".into()))?;
     let mut parts = header.split(' ');
     if parts.next() != Some("DATA") {
-        return Err(DssiError::Protocol("expected DATA header".into()));
+        return Err(MdsiError::Protocol("expected DATA header".into()));
     }
     let mime_str = parts
         .next()
-        .ok_or_else(|| DssiError::Protocol("missing MIME in frame header".into()))?;
+        .ok_or_else(|| MdsiError::Protocol("missing MIME in frame header".into()))?;
     let mime = MimeKind::parse(mime_str)
-        .ok_or_else(|| DssiError::Protocol(format!("unsupported MIME '{mime_str}'")))?;
+        .ok_or_else(|| MdsiError::Protocol(format!("unsupported MIME '{mime_str}'")))?;
     let len_str = parts
         .next()
-        .ok_or_else(|| DssiError::Protocol("missing byte length in frame header".into()))?;
+        .ok_or_else(|| MdsiError::Protocol("missing byte length in frame header".into()))?;
     let byte_len: usize = len_str
         .parse()
-        .map_err(|_| DssiError::Protocol("invalid byte length in frame header".into()))?;
+        .map_err(|_| MdsiError::Protocol("invalid byte length in frame header".into()))?;
     if byte_len > max_bytes {
-        return Err(DssiError::PayloadTooLarge {
+        return Err(MdsiError::PayloadTooLarge {
             size: byte_len,
             max: max_bytes,
         });
     }
     let body = &raw[nl_pos + 1..];
     if body.len() != byte_len {
-        return Err(DssiError::Protocol(format!(
+        return Err(MdsiError::Protocol(format!(
             "frame body length mismatch: header={byte_len} actual={}",
             body.len()
         )));
