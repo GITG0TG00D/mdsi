@@ -10,7 +10,9 @@ pub use schema::{
     DEFAULT_LAN_MOUSE_PORT, DEFAULT_MAX_CLIPBOARD_BYTES, DEFAULT_SSH_CONNECT_TIMEOUT_SECS,
     DEFAULT_SSH_PORT, MAX_ALLOWED_CLIPBOARD_BYTES,
 };
-pub use validate::{require_enabled_peers, validate_config, validate_peer, validate_safe_token};
+pub use validate::{
+    require_enabled_peers, validate_config, validate_ip_token, validate_peer, validate_safe_token,
+};
 
 use crate::error::MdsiError;
 
@@ -88,6 +90,12 @@ mod tests {
             position: ScreenPosition::Right,
             platform: PeerPlatform::Auto,
             enabled: true,
+            ips: Vec::new(),
+            ssh_identity_file: None,
+            clipboard_enabled: true,
+            manage_remote_service: true,
+            activate_on_startup: true,
+            enter_hook: None,
         }
     }
 

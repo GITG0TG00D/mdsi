@@ -8,6 +8,8 @@ pub const DEFAULT_SSH_PORT: u16 = 22;
 pub const DEFAULT_LAN_MOUSE_PORT: u16 = 4242;
 
 /// Root configuration for `mdsi` (`$XDG_CONFIG_HOME/mdsi/config.toml`).
+///
+/// Supports an unbounded number of remote desktops in `[[peers]]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MdsiConfig {
@@ -23,6 +25,11 @@ pub struct GeneralConfig {
     pub max_clipboard_bytes: usize,
     pub edge_debounce_ms: u64,
     pub notify: bool,
+    pub listen_port: u16,
+    pub release_bind: Vec<String>,
+    pub auto_sync_lan_mouse_config: bool,
+    pub lan_mouse_config_path: Option<String>,
+    pub broadcast_clipboard: bool,
     pub lan_mouse_bin: Option<String>,
     pub wl_copy_bin: Option<String>,
     pub wl_paste_bin: Option<String>,
@@ -37,6 +44,11 @@ impl Default for GeneralConfig {
             max_clipboard_bytes: DEFAULT_MAX_CLIPBOARD_BYTES,
             edge_debounce_ms: DEFAULT_EDGE_DEBOUNCE_MS,
             notify: true,
+            listen_port: DEFAULT_LAN_MOUSE_PORT,
+            release_bind: Vec::new(),
+            auto_sync_lan_mouse_config: true,
+            lan_mouse_config_path: None,
+            broadcast_clipboard: true,
             lan_mouse_bin: None,
             wl_copy_bin: None,
             wl_paste_bin: None,
@@ -88,6 +100,7 @@ pub enum PeerPlatform {
     Auto,
     Linux,
     Macos,
+    Windows,
 }
 
 impl PeerPlatform {
@@ -97,15 +110,17 @@ impl PeerPlatform {
             Self::Auto => "auto",
             Self::Linux => "linux",
             Self::Macos => "macos",
+            Self::Windows => "windows",
         }
     }
 
-    /// Parses a platform hint string (`auto`, `linux`, `macos`).
+    /// Parses a platform hint string (`auto`, `linux`, `macos`, `windows`).
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "auto" => Some(Self::Auto),
             "linux" => Some(Self::Linux),
             "macos" | "darwin" | "mac" => Some(Self::Macos),
+            "windows" | "win" | "win32" => Some(Self::Windows),
             _ => None,
         }
     }
@@ -140,6 +155,18 @@ pub struct PeerConfig {
     pub platform: PeerPlatform,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub ips: Vec<String>,
+    #[serde(default)]
+    pub ssh_identity_file: Option<String>,
+    #[serde(default = "default_true")]
+    pub clipboard_enabled: bool,
+    #[serde(default = "default_true")]
+    pub manage_remote_service: bool,
+    #[serde(default = "default_true")]
+    pub activate_on_startup: bool,
+    #[serde(default)]
+    pub enter_hook: Option<String>,
 }
 
 impl PeerConfig {
@@ -148,6 +175,15 @@ impl PeerConfig {
         match &self.user {
             Some(u) if !u.is_empty() => format!("{u}@{}", self.host),
             _ => self.host.clone(),
+        }
+    }
+
+    /// Returns configured fallback IPs, defaulting to `[self.host]` when empty.
+    pub fn effective_ips(&self) -> Vec<String> {
+        if self.ips.is_empty() {
+            vec![self.host.clone()]
+        } else {
+            self.ips.clone()
         }
     }
 }

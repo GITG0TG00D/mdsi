@@ -90,6 +90,8 @@ fn format_session(session: &DisplaySession) -> String {
     match session {
         DisplaySession::Wayland { socket } => format!("wayland:{socket}"),
         DisplaySession::X11 { display } => format!("x11:{display}"),
+        DisplaySession::MacosNative => "macos-native".to_string(),
+        DisplaySession::WindowsNative => "windows-native".to_string(),
         DisplaySession::Headless => "headless".to_string(),
     }
 }

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::cli::peers::cmd_sync_lan_mouse;
 use crate::config::{
     default_config_path, load_config, save_config, validate_peer, MdsiConfig, PeerConfig,
     PeerPlatform, ScreenPosition,
@@ -68,6 +69,15 @@ fn bootstrap_peer_service(
                 peer.ssh_target()
             );
         }
+        RemoteOs::Windows => {
+            let cmd = "schtasks /Create /F /TN \"MDSI-LanMouse\" /SC ONCE /ST 00:00 \
+                       /TR \"lan-mouse.exe daemon\" >NUL 2>&1";
+            mux.exec(cmd)?;
+            println!(
+                "Bootstrapped scheduled task MDSI-LanMouse on {}",
+                peer.ssh_target()
+            );
+        }
     }
     Ok(())
 }
@@ -100,6 +110,12 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Mds
         position,
         platform,
         enabled: true,
+        ips: Vec::new(),
+        ssh_identity_file: None,
+        clipboard_enabled: true,
+        manage_remote_service: true,
+        activate_on_startup: true,
+        enter_hook: None,
     };
     validate_peer(&peer)?;
 
@@ -119,6 +135,9 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Mds
     }
 
     save_config(&target, &cfg)?;
+    if cfg.general.auto_sync_lan_mouse_config {
+        let _ = cmd_sync_lan_mouse(&cfg);
+    }
     println!("Saved MDSI config to {}", target.display());
     if opts.bootstrap_remote {
         bootstrap_peer_service(&cfg, &peer_snapshot, opts.force)?;

@@ -102,7 +102,9 @@ fn read_local_clipboard(cfg: &MdsiConfig) -> Result<Option<(MimeKind, Vec<u8>)>,
             }
             Ok(Some((MimeKind::TextUtf8, out.stdout)))
         }
-        DisplaySession::Headless => Ok(None),
+        DisplaySession::MacosNative | DisplaySession::WindowsNative | DisplaySession::Headless => {
+            Ok(None)
+        }
     }
 }
 
@@ -135,9 +137,25 @@ fn write_local_clipboard(
                 .stderr(Stdio::null())
                 .spawn()?
         }
+        DisplaySession::MacosNative => Command::new("pbcopy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
+        DisplaySession::WindowsNative => Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
         DisplaySession::Headless => {
             return Err(MdsiError::Command(
-                "no local Wayland or X11 display session detected".into(),
+                "no local Wayland, X11, macOS, or Windows display session detected".into(),
             ));
         }
     };

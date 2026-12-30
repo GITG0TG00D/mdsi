@@ -17,6 +17,11 @@ pub fn validate_config(cfg: &MdsiConfig) -> Result<(), MdsiError> {
             "general.max_clipboard_bytes must be between 1 and {MAX_ALLOWED_CLIPBOARD_BYTES}"
         )));
     }
+    if general.listen_port == 0 {
+        return Err(MdsiError::Config(
+            "general.listen_port must be >= 1".to_string(),
+        ));
+    }
 
     let mut seen_names = BTreeSet::new();
     for peer in &cfg.peers {
@@ -37,6 +42,17 @@ pub fn validate_peer(peer: &PeerConfig) -> Result<(), MdsiError> {
     validate_safe_token("peer.host", &peer.host)?;
     if let Some(user) = &peer.user {
         validate_safe_token("peer.user", user)?;
+    }
+    for ip in &peer.ips {
+        validate_ip_token("peer.ips", ip)?;
+    }
+    if let Some(id_file) = &peer.ssh_identity_file {
+        if id_file.is_empty() || id_file.contains('\0') || id_file.contains('\n') {
+            return Err(MdsiError::Config(format!(
+                "peer '{}' ssh_identity_file must be a valid single-line path",
+                peer.name
+            )));
+        }
     }
     if peer.ssh_port == 0 {
         return Err(MdsiError::Config(format!(
@@ -64,6 +80,24 @@ pub fn validate_safe_token(field: &str, value: &str) -> Result<(), MdsiError> {
     if !valid {
         return Err(MdsiError::Config(format!(
             "{field} contains disallowed characters; only [A-Za-z0-9._-] permitted"
+        )));
+    }
+    Ok(())
+}
+
+/// Allows IPv4, IPv6 (`:`), and hostnames while rejecting whitespace and shell metacharacters.
+pub fn validate_ip_token(field: &str, value: &str) -> Result<(), MdsiError> {
+    if value.is_empty() {
+        return Err(MdsiError::Config(format!(
+            "{field} entry must not be empty"
+        )));
+    }
+    let valid = value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'));
+    if !valid {
+        return Err(MdsiError::Config(format!(
+            "{field} entry '{value}' contains disallowed characters"
         )));
     }
     Ok(())

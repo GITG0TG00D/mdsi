@@ -7,7 +7,8 @@ MDSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on`
 - **OFF = `0 MiB` RAM / `0%` CPU** — stops local and remote `lan-mouse` services, closes SSH sockets, and completely removes screen-edge capture barriers until you turn it back on.
 - **No `ARG_MAX` limits, no cold-SSH lag** — streams raw bytes over a persistent SSH `ControlMaster` socket (`<15 ms` copy/paste).
 - **Safe by default** — SHA-256 anti-loop deduplication, password-manager `CLIPBOARD_STATE=sensitive` skip protection, `10 MiB` payload limit, and strict shell-metacharacter validation.
-- **Works across Linux & macOS** — Linux Wayland (`wl-clipboard`), Linux X11 (`xclip`/`xsel`), and macOS remote peers (`pbcopy`/`pbpaste`/`osascript`/`pngpaste` + `launchctl`).
+- **Unlimited desktops (`[[peers]]`)** — connect 2, 3, 5, or 10+ desktops in one config with `mdsi peer list|enable|disable|remove`, automatic `lan-mouse` `config.toml` sync (preserving fingerprints), multi-IP fallback, custom SSH keys/ports, and per-peer toggles (`clipboard_enabled`, `manage_remote_service`, `enter_hook`).
+- **Works across Linux, macOS, & Windows** — Linux Wayland (`wl-clipboard`), Linux X11 (`xclip`/`xsel`), macOS (`pbcopy`/`pbpaste`/`osascript`/`pngpaste` + `launchctl`), and **Windows 10/11** (OpenSSH + PowerShell `Set-Clipboard`/`System.Windows.Forms.Clipboard` + `schtasks`).
 
 ```mermaid
 flowchart LR
@@ -24,6 +25,7 @@ flowchart LR
 | **Machine A** (your main PC) | Linux (Wayland or X11) | `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11) | `systemd --user` |
 | **Machine B** (second PC / server) | Linux (COSMIC, GNOME, KDE, Hyprland, Sway, X11) | `wl-clipboard` or `xclip`/`xsel` | `systemd --user` |
 | **Machine B** (Mac) | macOS | Built-in `pbcopy`/`pbpaste`/`osascript` (optional `pngpaste`) | `launchctl` |
+| **Machine B** (Windows) | Windows 10/11 | Built-in PowerShell clipboard (text + PNG) | `schtasks` (`MDSI-LanMouse`) |
 
 ---
 
@@ -177,6 +179,8 @@ If anything says `[Fail]`, `mdsi doctor` prints an exact **`HOW TO FIX:`** line 
 | `mdsi autostart on\|off\|status` | Enable/disable starting at login (default: `off`) |
 | `mdsi doctor [--offline] [--json]` | Run preflight diagnostics with `HOW TO FIX:` hints |
 | `mdsi install [--autostart] [--print-hotkeys]` | Install `mdsi.service` and print hotkey snippets |
+| `mdsi peer list\|enable\|disable\|remove` | Manage unlimited desktops (`[[peers]]`) and auto-sync `lan-mouse` |
+| `mdsi sync-lan-mouse` | Sync enabled `[[peers]]` into `lan-mouse`'s `config.toml` (preserves fingerprints) |
 | `mdsi uninstall` | Stop, disable, and remove `mdsi.service` |
 
 ---

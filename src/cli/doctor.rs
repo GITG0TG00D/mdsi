@@ -111,6 +111,18 @@ fn check_clipboard_tools(session: &DisplaySession, dirs: &[std::path::PathBuf]) 
                 }
             }
         }
+        DisplaySession::MacosNative => DoctorCheck {
+            name: "clipboard_tools",
+            status: CheckStatus::Pass,
+            summary: "macOS pbcopy/pbpaste native clipboard".to_string(),
+            remediation: None,
+        },
+        DisplaySession::WindowsNative => DoctorCheck {
+            name: "clipboard_tools",
+            status: CheckStatus::Pass,
+            summary: "Windows PowerShell native clipboard".to_string(),
+            remediation: None,
+        },
         DisplaySession::Headless => DoctorCheck {
             name: "clipboard_tools",
             status: CheckStatus::Warn,
@@ -139,6 +151,18 @@ fn check_display_and_tools(cfg: &MdsiConfig) -> Vec<DoctorCheck> {
             name: "display_session",
             status: CheckStatus::Pass,
             summary: format!("X11 session detected ({display})"),
+            remediation: None,
+        },
+        DisplaySession::MacosNative => DoctorCheck {
+            name: "display_session",
+            status: CheckStatus::Pass,
+            summary: "macOS native desktop session".to_string(),
+            remediation: None,
+        },
+        DisplaySession::WindowsNative => DoctorCheck {
+            name: "display_session",
+            status: CheckStatus::Pass,
+            summary: "Windows native desktop session".to_string(),
             remediation: None,
         },
         DisplaySession::Headless => DoctorCheck {
