@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::cli::peers::sync_lan_mouse_quiet;
 use crate::config::{require_enabled_peers, MdsiConfig, PeerConfig};
 use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
@@ -44,6 +45,7 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(
 ) {
     thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            eprintln!("{line}");
             if let Some(sig) = classify_lan_mouse_log(&line) {
                 let _ = tx.send(DaemonEvent::Edge(sig));
             }
@@ -155,6 +157,9 @@ pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let x11_env = env::var("DISPLAY").ok();
     let session = detect_display_session(&runtime, wayland_env.as_deref(), x11_env.as_deref());
 
+    if cfg.general.auto_sync_lan_mouse_config {
+        let _ = sync_lan_mouse_quiet(cfg);
+    }
     reset_clipboard_digests();
     start_remote_peers(cfg, &peers);
     push_initial_clipboard(cfg, &peers);

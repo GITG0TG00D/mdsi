@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::cli::peers::cmd_sync_lan_mouse;
+use crate::cli::peers::{cmd_sync_lan_mouse, should_auto_sync_lan_mouse};
 use crate::config::{
     default_config_path, load_config, save_config, validate_peer, MdsiConfig, PeerConfig,
     PeerPlatform, ScreenPosition,
@@ -135,7 +135,7 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Mds
     }
 
     save_config(&target, &cfg)?;
-    if cfg.general.auto_sync_lan_mouse_config {
+    if should_auto_sync_lan_mouse(config_path, &cfg) {
         let _ = cmd_sync_lan_mouse(&cfg);
     }
     println!("Saved MDSI config to {}", target.display());

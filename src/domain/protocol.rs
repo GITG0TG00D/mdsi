@@ -181,7 +181,9 @@ pub fn classify_lan_mouse_log(line: &str) -> Option<EdgeSignal> {
         });
     }
     if line.contains("releasing capture: left remote client")
+        || line.contains("releasing capture: release-bind pressed")
         || line.contains("compositor released mouse")
+        || line.contains("entered this device")
     {
         return Some(EdgeSignal {
             direction: EdgeDirection::ReturnedLocal,
@@ -241,6 +243,24 @@ mod tests {
             Some(EdgeSignal {
                 direction: EdgeDirection::ReturnedLocal,
                 peer_index: Some(1),
+            })
+        );
+        assert_eq!(
+            classify_lan_mouse_log(
+                "[INFO lan_mouse::emulation] releasing capture: 192.0.2.1:4242 entered this device"
+            ),
+            Some(EdgeSignal {
+                direction: EdgeDirection::ReturnedLocal,
+                peer_index: None,
+            })
+        );
+        assert_eq!(
+            classify_lan_mouse_log(
+                "[INFO lan_mouse::capture] releasing capture: release-bind pressed"
+            ),
+            Some(EdgeSignal {
+                direction: EdgeDirection::ReturnedLocal,
+                peer_index: None,
             })
         );
     }
