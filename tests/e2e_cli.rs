@@ -180,3 +180,52 @@ fn e2e_ui_loopback_auth_and_save_and_close() {
     assert!(status.success());
     assert!(cfg_path.exists());
 }
+
+#[test]
+fn e2e_ui_window_closed_beacon_exits_cleanly() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+
+    let bin = env!("CARGO_BIN_EXE_mdsi");
+    let tmp = tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let cfg_path = tmp.path().join("mdsi.toml");
+
+    let mut child = sandboxed_cmd(bin, tmp.path())
+        .args([
+            "--config",
+            cfg_path.to_str().unwrap_or(""),
+            "ui",
+            "--no-open",
+            "--port",
+            "0",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn ui: {e}"));
+
+    let stdout = child.stdout.take().unwrap_or_else(|| panic!("no stdout"));
+    let mut line = String::new();
+    let _ = BufReader::new(stdout).read_line(&mut line);
+    let url = line
+        .split_whitespace()
+        .find(|s| s.starts_with("http://127.0.0.1:"))
+        .unwrap_or_else(|| panic!("no url in: {line}"));
+    let rest = url.trim_start_matches("http://");
+    let (addr, query) = rest
+        .split_once("/?token=")
+        .unwrap_or_else(|| panic!("bad url"));
+
+    let mut s = TcpStream::connect(addr).unwrap_or_else(|e| panic!("connect: {e}"));
+    let req = format!(
+        "POST /api/window-closed?token={query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let _ = s.write_all(req.as_bytes());
+    let mut buf = String::new();
+    let _ = s.read_to_string(&mut buf);
+    assert!(buf.starts_with("HTTP/1.1 200"));
+
+    let status = child.wait().unwrap_or_else(|e| panic!("wait: {e}"));
+    assert!(status.success());
+}
