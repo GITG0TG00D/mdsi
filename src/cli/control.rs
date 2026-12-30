@@ -11,6 +11,7 @@ use crate::domain::env_probe::{
     current_uid, detect_display_session, resolve_runtime_dir, DisplaySession,
 };
 use crate::error::MdsiError;
+use crate::shell::clipboard::reset_clipboard_digests;
 use crate::shell::notify::send_notification;
 use crate::shell::remote_scripts::{remote_is_active_cmd, remote_stop_cmd};
 use crate::shell::ssh::SshMux;
@@ -119,6 +120,7 @@ pub fn cmd_on(cfg: &MdsiConfig) -> Result<(), MdsiError> {
 /// Stops `mdsi.service` and all remote `lan-mouse` instances (`0 MiB` idle RAM).
 pub fn cmd_off(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let _ = systemctl_user_ok(&["stop", UNIT_NAME]);
+    reset_clipboard_digests();
     for peer in cfg.peers.iter().filter(|p| p.enabled) {
         if let Ok(mux) = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs) {
             if mux.check_master() {

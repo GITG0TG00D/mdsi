@@ -13,22 +13,54 @@ use crate::domain::protocol::{
     compute_clip_digest, decode_clip_frame, select_best_mime, should_sync_clipboard, MimeKind,
 };
 use crate::error::MdsiError;
-use crate::shell::remote_scripts::{remote_pull_script, remote_push_script};
-use crate::shell::ssh::SshMux;
+use crate::shell::remote_scripts::{
+    remote_pull_primary_script, remote_pull_script, remote_push_script,
+};
+use crate::shell::ssh::{RemoteOs, SshMux};
 
 fn digest_path() -> Result<PathBuf, MdsiError> {
     Ok(ensure_state_dir()?.join("last_clip.sha256"))
 }
 
-fn read_last_digest() -> Option<String> {
-    let raw = fs::read_to_string(digest_path().ok()?).ok()?;
+fn primary_digest_path() -> Result<PathBuf, MdsiError> {
+    Ok(ensure_state_dir()?.join("last_primary_clip.sha256"))
+}
+
+fn read_digest_file(path: Option<PathBuf>) -> Option<String> {
+    let raw = fs::read_to_string(path?).ok()?;
     let trimmed = raw.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
+fn write_digest_file(path: Result<PathBuf, MdsiError>, digest: &str) {
+    if let Ok(p) = path {
+        let _ = fs::write(p, digest);
+    }
+}
+
+fn read_last_digest() -> Option<String> {
+    read_digest_file(digest_path().ok())
+}
+
 fn write_last_digest(digest: &str) {
-    if let Ok(path) = digest_path() {
-        let _ = fs::write(path, digest);
+    write_digest_file(digest_path(), digest);
+}
+
+fn read_last_primary_digest() -> Option<String> {
+    read_digest_file(primary_digest_path().ok())
+}
+
+fn write_last_primary_digest(digest: &str) {
+    write_digest_file(primary_digest_path(), digest);
+}
+
+/// Clears cached clipboard digests so startup or toggle-on performs a fresh sync.
+pub fn reset_clipboard_digests() {
+    if let Ok(p) = digest_path() {
+        let _ = fs::remove_file(p);
+    }
+    if let Ok(p) = primary_digest_path() {
+        let _ = fs::remove_file(p);
     }
 }
 
@@ -185,6 +217,28 @@ pub fn push_local_to_peer(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, M
     Ok(true)
 }
 
+fn try_pull_primary(cfg: &MdsiConfig, mux: &SshMux, os: RemoteOs) -> Result<bool, MdsiError> {
+    let Some(script) = remote_pull_primary_script(os) else {
+        return Ok(false);
+    };
+    let raw = mux.exec(script)?;
+    let Some((mime, payload)) = decode_clip_frame(&raw, cfg.general.max_clipboard_bytes)? else {
+        return Ok(false);
+    };
+    let digest = compute_clip_digest(mime, &payload);
+    let last_clip = read_last_digest();
+    let last_primary = read_last_primary_digest();
+    if last_clip.as_deref() == Some(digest.as_str())
+        || !should_sync_clipboard(None, &payload, last_primary.as_deref(), &digest)
+    {
+        return Ok(false);
+    }
+    write_last_primary_digest(&digest);
+    write_last_digest(&digest);
+    write_local_clipboard(cfg, mime, &payload)?;
+    Ok(true)
+}
+
 /// Pulls the remote peer's clipboard into the local clipboard.
 pub fn pull_peer_to_local(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, MdsiError> {
     let mux = SshMux::for_peer(peer, cfg.general.ssh_connect_timeout_secs)?;
@@ -192,12 +246,12 @@ pub fn pull_peer_to_local(cfg: &MdsiConfig, peer: &PeerConfig) -> Result<bool, M
     let os = mux.detect_remote_os(peer.platform)?;
     let raw = mux.exec(remote_pull_script(os))?;
     let Some((mime, payload)) = decode_clip_frame(&raw, cfg.general.max_clipboard_bytes)? else {
-        return Ok(false);
+        return try_pull_primary(cfg, &mux, os);
     };
     let digest = compute_clip_digest(mime, &payload);
     let last = read_last_digest();
     if !should_sync_clipboard(None, &payload, last.as_deref(), &digest) {
-        return Ok(false);
+        return try_pull_primary(cfg, &mux, os);
     }
     write_last_digest(&digest);
     write_local_clipboard(cfg, mime, &payload)?;

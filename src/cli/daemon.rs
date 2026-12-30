@@ -12,7 +12,7 @@ use crate::domain::env_probe::{
 };
 use crate::domain::protocol::{classify_lan_mouse_log, EdgeDebouncer, EdgeDirection, EdgeSignal};
 use crate::error::MdsiError;
-use crate::shell::clipboard::{pull_peer_to_local, push_local_to_peer};
+use crate::shell::clipboard::{pull_peer_to_local, push_local_to_peer, reset_clipboard_digests};
 use crate::shell::remote_scripts::{remote_start_cmd, remote_stop_cmd};
 use crate::shell::ssh::SshMux;
 
@@ -54,15 +54,20 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(
     });
 }
 
-fn spawn_wayland_watcher(cfg: &MdsiConfig, socket: &str, mime: &str) -> Option<Child> {
+fn spawn_wayland_watcher(
+    cfg: &MdsiConfig,
+    socket: &str,
+    watch_type: &str,
+    clip_mime: &str,
+) -> Option<Child> {
     let exe = env::current_exe().ok()?;
     let wp = resolve_bin(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
     let xdg = env::var("XDG_RUNTIME_DIR").ok();
     let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
     Command::new(wp)
-        .args(["--type", mime, "--watch"])
+        .args(["--type", watch_type, "--watch"])
         .arg(exe)
-        .args(["clip-event", "--mime", mime])
+        .args(["clip-event", "--mime", clip_mime])
         .env("WAYLAND_DISPLAY", socket)
         .env("XDG_RUNTIME_DIR", runtime)
         .stdin(Stdio::null())
@@ -105,14 +110,40 @@ fn stop_remote_peers(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
 fn spawn_wayland_watchers(cfg: &MdsiConfig, session: &DisplaySession) -> Vec<Child> {
     let mut watchers = Vec::new();
     if let DisplaySession::Wayland { ref socket } = session {
-        if let Some(w) = spawn_wayland_watcher(cfg, socket, "text/plain;charset=utf-8") {
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "text", "text/plain;charset=utf-8") {
             watchers.push(w);
         }
-        if let Some(w) = spawn_wayland_watcher(cfg, socket, "image/png") {
+        if let Some(w) = spawn_wayland_watcher(cfg, socket, "image/png", "image/png") {
             watchers.push(w);
         }
     }
     watchers
+}
+
+fn push_initial_clipboard(cfg: &MdsiConfig, peers: &[&PeerConfig]) {
+    for peer in peers.iter().filter(|p| p.clipboard_enabled) {
+        let _ = push_local_to_peer(cfg, peer);
+    }
+}
+
+fn spawn_lan_mouse(
+    cfg: &MdsiConfig,
+    runtime: &std::path::Path,
+    session: &DisplaySession,
+) -> Result<Child, MdsiError> {
+    let lm_bin = resolve_bin(cfg.general.lan_mouse_bin.as_deref(), "lan-mouse");
+    let mut lm_cmd = Command::new(lm_bin);
+    lm_cmd
+        .arg("daemon")
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("RUST_LOG", "info")
+        .env("LAN_MOUSE_LOG_LEVEL", "info")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let DisplaySession::Wayland { ref socket } = session {
+        lm_cmd.env("WAYLAND_DISPLAY", socket);
+    }
+    Ok(lm_cmd.spawn()?)
 }
 
 /// Runs the foreground `mdsi daemon` supervisor across Linux, macOS, and Windows.
@@ -124,20 +155,11 @@ pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let x11_env = env::var("DISPLAY").ok();
     let session = detect_display_session(&runtime, wayland_env.as_deref(), x11_env.as_deref());
 
+    reset_clipboard_digests();
     start_remote_peers(cfg, &peers);
+    push_initial_clipboard(cfg, &peers);
 
-    let lm_bin = resolve_bin(cfg.general.lan_mouse_bin.as_deref(), "lan-mouse");
-    let mut lm_cmd = Command::new(lm_bin);
-    lm_cmd
-        .arg("daemon")
-        .env("XDG_RUNTIME_DIR", &runtime)
-        .env("RUST_LOG", "info")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let DisplaySession::Wayland { ref socket } = session {
-        lm_cmd.env("WAYLAND_DISPLAY", socket);
-    }
-    let mut lan_mouse = lm_cmd.spawn()?;
+    let mut lan_mouse = spawn_lan_mouse(cfg, &runtime, &session)?;
 
     let (tx, rx) = mpsc::channel();
     if let Some(stdout) = lan_mouse.stdout.take() {
