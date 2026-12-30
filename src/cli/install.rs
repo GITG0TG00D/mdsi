@@ -4,8 +4,13 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use crate::cli::control::UNIT_NAME;
-use crate::domain::env_probe::{render_hotkey_snippets, render_systemd_unit};
+use crate::domain::env_probe::{
+    render_hotkey_snippets, render_macos_controller_plist, render_systemd_unit,
+};
 use crate::error::MdsiError;
+
+pub const MACOS_LABEL: &str = "io.mdsi.controller";
+pub const WINDOWS_TASK: &str = "MDSI-Controller";
 
 /// Options for `mdsi install`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -31,12 +36,73 @@ fn unit_file_path() -> PathBuf {
         .join(UNIT_NAME)
 }
 
-/// Installs `~/.config/systemd/user/mdsi.service` and optionally prints hotkey snippets.
+/// Returns `~/Library/LaunchAgents/io.mdsi.controller.plist`.
+pub fn macos_plist_path() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home)
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{MACOS_LABEL}.plist"))
+}
+
+fn install_macos(exe: &std::path::Path, autostart: bool) -> Result<(), MdsiError> {
+    let plist = macos_plist_path();
+    if let Some(parent) = plist.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&plist, render_macos_controller_plist(exe, autostart))?;
+    let _ = Command::new("launchctl")
+        .arg("unload")
+        .arg(&plist)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("launchctl")
+        .arg("load")
+        .arg(&plist)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    println!("Installed {}", plist.display());
+    Ok(())
+}
+
+fn install_windows(exe: &std::path::Path, autostart: bool) -> Result<(), MdsiError> {
+    let tr = format!("\"{}\" daemon", exe.display());
+    let mut cmd = Command::new("schtasks");
+    cmd.args(["/Create", "/F", "/TN", WINDOWS_TASK]);
+    if autostart {
+        cmd.args(["/SC", "ONLOGON"]);
+    } else {
+        cmd.args(["/SC", "ONCE", "/ST", "00:00"]);
+    }
+    let ok = cmd
+        .args(["/TR", &tr])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return Err(MdsiError::Command(format!(
+            "failed to create scheduled task {WINDOWS_TASK}"
+        )));
+    }
+    println!("Installed scheduled task {WINDOWS_TASK}");
+    Ok(())
+}
+
+/// Installs the native local controller service (`systemd --user`, `launchctl`, or `schtasks`).
 pub fn cmd_install(opts: InstallOptions) -> Result<(), MdsiError> {
     let exe = env::current_exe()?;
     if opts.print_hotkeys {
         print!("{}", render_hotkey_snippets(&exe));
         return Ok(());
+    }
+    if cfg!(target_os = "macos") {
+        return install_macos(&exe, opts.autostart);
+    }
+    if cfg!(target_os = "windows") {
+        return install_windows(&exe, opts.autostart);
     }
     let unit_path = unit_file_path();
     if let Some(parent) = unit_path.parent() {
@@ -60,8 +126,36 @@ pub fn cmd_install(opts: InstallOptions) -> Result<(), MdsiError> {
     Ok(())
 }
 
-/// Stops, disables, and removes `~/.config/systemd/user/mdsi.service`.
+/// Stops, disables, and removes the native local controller service.
 pub fn cmd_uninstall() -> Result<(), MdsiError> {
+    if cfg!(target_os = "macos") {
+        let plist = macos_plist_path();
+        let _ = Command::new("launchctl")
+            .args(["stop", MACOS_LABEL])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("launchctl")
+            .arg("unload")
+            .arg(&plist)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if plist.exists() {
+            fs::remove_file(&plist)?;
+        }
+        println!("Removed {}", plist.display());
+        return Ok(());
+    }
+    if cfg!(target_os = "windows") {
+        let _ = Command::new("schtasks")
+            .args(["/Delete", "/F", "/TN", WINDOWS_TASK])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        println!("Removed scheduled task {WINDOWS_TASK}");
+        return Ok(());
+    }
     let _ = Command::new("systemctl")
         .args(["--user", "disable", "--now", UNIT_NAME])
         .stdout(Stdio::null())

@@ -80,64 +80,161 @@ fn resolve_tool(override_path: Option<&str>, fallback_name: &str) -> String {
         .unwrap_or_else(|| target.to_string())
 }
 
-fn read_local_clipboard(cfg: &MdsiConfig) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
-    match local_session() {
-        DisplaySession::Wayland { socket } => {
-            let wp = resolve_tool(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
-            let xdg = env::var("XDG_RUNTIME_DIR").ok();
-            let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
-            let types_out = Command::new(&wp)
-                .arg("--list-types")
-                .env("WAYLAND_DISPLAY", &socket)
-                .env("XDG_RUNTIME_DIR", &runtime)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()?;
-            if !types_out.status.success() {
-                return Ok(None);
+const WINDOWS_CLIP_READ_PS: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+    $out=[Console]::OpenStandardOutput(); \
+    if ([Windows.Forms.Clipboard]::ContainsImage()) { \
+      $img=[Windows.Forms.Clipboard]::GetImage(); $ms=New-Object IO.MemoryStream; \
+      $img.Save($ms,[Drawing.Imaging.ImageFormat]::Png); $b=$ms.ToArray(); \
+      $h=[Text.Encoding]::ASCII.GetBytes('DATA image/png '+$b.Length+\"`n\"); \
+      $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length); \
+      $img.Dispose(); $ms.Dispose(); exit 0 } \
+    $t=Get-Clipboard -Raw -ErrorAction SilentlyContinue; \
+    if (-not $t) { $e=[Text.Encoding]::ASCII.GetBytes(\"EMPTY`n\"); $out.Write($e,0,$e.Length); exit 0 } \
+    $b=[Text.Encoding]::UTF8.GetBytes($t); \
+    $h=[Text.Encoding]::ASCII.GetBytes('DATA text/plain;charset=utf-8 '+$b.Length+\"`n\"); \
+    $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length)";
+
+const WINDOWS_CLIP_WRITE_PNG_PS: &str =
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+    $ms=New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($ms); \
+    $ms.Position=0; $img=[Drawing.Image]::FromStream($ms); \
+    [Windows.Forms.Clipboard]::SetImage($img); $img.Dispose(); $ms.Dispose()";
+
+fn check_size(len: usize, max: usize) -> Result<(), MdsiError> {
+    if len > max {
+        return Err(MdsiError::PayloadTooLarge { size: len, max });
+    }
+    Ok(())
+}
+
+fn read_wayland_clipboard(
+    cfg: &MdsiConfig,
+    socket: &str,
+) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
+    let wp = resolve_tool(cfg.general.wl_paste_bin.as_deref(), "wl-paste");
+    let xdg = env::var("XDG_RUNTIME_DIR").ok();
+    let runtime = resolve_runtime_dir(xdg.as_deref(), current_uid());
+    let types_out = Command::new(&wp)
+        .arg("--list-types")
+        .env("WAYLAND_DISPLAY", socket)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !types_out.status.success() {
+        return Ok(None);
+    }
+    let offered: Vec<String> = String::from_utf8_lossy(&types_out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .collect();
+    let Some(mime) = select_best_mime(&offered) else {
+        return Ok(None);
+    };
+    let out = Command::new(&wp)
+        .args(["--no-newline", "--type", mime.as_str()])
+        .env("WAYLAND_DISPLAY", socket)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    check_size(out.stdout.len(), cfg.general.max_clipboard_bytes)?;
+    Ok(Some((mime, out.stdout)))
+}
+
+fn read_x11_clipboard(
+    cfg: &MdsiConfig,
+    display: &str,
+) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
+    let xclip = resolve_tool(cfg.general.xclip_bin.as_deref(), "xclip");
+    let out = Command::new(&xclip)
+        .args(["-selection", "clipboard", "-o"])
+        .env("DISPLAY", display)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Ok(None);
+    }
+    check_size(out.stdout.len(), cfg.general.max_clipboard_bytes)?;
+    Ok(Some((MimeKind::TextUtf8, out.stdout)))
+}
+
+fn read_macos_clipboard(max_bytes: usize) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
+    if let Ok(state_dir) = ensure_state_dir() {
+        let tmp_png = state_dir.join("local_read.png");
+        let ok = Command::new("pngpaste")
+            .arg(&tmp_png)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            let bytes = fs::read(&tmp_png).unwrap_or_default();
+            let _ = fs::remove_file(&tmp_png);
+            if !bytes.is_empty() {
+                check_size(bytes.len(), max_bytes)?;
+                return Ok(Some((MimeKind::ImagePng, bytes)));
             }
-            let offered: Vec<String> = String::from_utf8_lossy(&types_out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .collect();
-            let Some(mime) = select_best_mime(&offered) else {
-                return Ok(None);
-            };
-            let out = Command::new(&wp)
-                .args(["--no-newline", "--type", mime.as_str()])
-                .env("WAYLAND_DISPLAY", &socket)
-                .env("XDG_RUNTIME_DIR", &runtime)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()?;
-            if !out.status.success() {
-                return Ok(None);
-            }
-            if out.stdout.len() > cfg.general.max_clipboard_bytes {
-                return Err(MdsiError::PayloadTooLarge {
-                    size: out.stdout.len(),
-                    max: cfg.general.max_clipboard_bytes,
-                });
-            }
-            Ok(Some((mime, out.stdout)))
-        }
-        DisplaySession::X11 { display } => {
-            let xclip = resolve_tool(cfg.general.xclip_bin.as_deref(), "xclip");
-            let out = Command::new(&xclip)
-                .args(["-selection", "clipboard", "-o"])
-                .env("DISPLAY", &display)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()?;
-            if !out.status.success() || out.stdout.is_empty() {
-                return Ok(None);
-            }
-            Ok(Some((MimeKind::TextUtf8, out.stdout)))
-        }
-        DisplaySession::MacosNative | DisplaySession::WindowsNative | DisplaySession::Headless => {
-            Ok(None)
         }
     }
+    let out = Command::new("pbpaste")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Ok(None);
+    }
+    check_size(out.stdout.len(), max_bytes)?;
+    Ok(Some((MimeKind::TextUtf8, out.stdout)))
+}
+
+fn read_windows_clipboard(max_bytes: usize) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            WINDOWS_CLIP_READ_PS,
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    decode_clip_frame(&out.stdout, max_bytes)
+}
+
+fn read_local_clipboard(cfg: &MdsiConfig) -> Result<Option<(MimeKind, Vec<u8>)>, MdsiError> {
+    let max = cfg.general.max_clipboard_bytes;
+    match local_session() {
+        DisplaySession::Wayland { socket } => read_wayland_clipboard(cfg, &socket),
+        DisplaySession::X11 { display } => read_x11_clipboard(cfg, &display),
+        DisplaySession::MacosNative => read_macos_clipboard(max),
+        DisplaySession::WindowsNative => read_windows_clipboard(max),
+        DisplaySession::Headless => Ok(None),
+    }
+}
+
+fn write_macos_png(payload: &[u8]) -> Result<(), MdsiError> {
+    let tmp_png = ensure_state_dir()?.join("local_write.png");
+    fs::write(&tmp_png, payload)?;
+    let script = format!(
+        "set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)",
+        tmp_png.display()
+    );
+    let _ = Command::new("osascript")
+        .args(["-e", &script])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = fs::remove_file(&tmp_png);
+    Ok(())
 }
 
 fn write_local_clipboard(
@@ -169,22 +266,27 @@ fn write_local_clipboard(
                 .stderr(Stdio::null())
                 .spawn()?
         }
+        DisplaySession::MacosNative if mime == MimeKind::ImagePng => {
+            return write_macos_png(payload);
+        }
         DisplaySession::MacosNative => Command::new("pbcopy")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?,
-        DisplaySession::WindowsNative => Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?,
+        DisplaySession::WindowsNative => {
+            let ps_cmd = if mime == MimeKind::ImagePng {
+                WINDOWS_CLIP_WRITE_PNG_PS
+            } else {
+                "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"
+            };
+            Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps_cmd])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?
+        }
         DisplaySession::Headless => {
             return Err(MdsiError::Command(
                 "no local Wayland, X11, macOS, or Windows display session detected".into(),

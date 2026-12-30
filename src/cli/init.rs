@@ -96,7 +96,7 @@ pub fn cmd_init(config_path: Option<&Path>, opts: InitOptions) -> Result<(), Mds
     })?;
     let platform = PeerPlatform::parse(&opts.platform).ok_or_else(|| {
         MdsiError::Config(format!(
-            "invalid platform '{}' (expected auto|linux|macos)",
+            "invalid platform '{}' (expected auto|linux|macos|windows)",
             opts.platform
         ))
     })?;

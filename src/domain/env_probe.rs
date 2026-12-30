@@ -36,14 +36,18 @@ pub fn current_uid() -> u32 {
         .unwrap_or(1000)
 }
 
-/// Resolves the base XDG runtime directory.
+/// Resolves the base XDG runtime directory (falling back to temp dir on macOS/Windows).
 pub fn resolve_runtime_dir(xdg_env: Option<&str>, uid: u32) -> PathBuf {
     if let Some(dir) = xdg_env {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir.trim());
         }
     }
-    PathBuf::from(format!("/run/user/{uid}"))
+    let linux_dir = PathBuf::from(format!("/run/user/{uid}"));
+    if cfg!(target_os = "linux") || linux_dir.exists() {
+        return linux_dir;
+    }
+    env::temp_dir().join(format!("mdsi-runtime-{uid}"))
 }
 
 /// Ensures `$XDG_RUNTIME_DIR/mdsi` exists (`0700` on Unix) and returns its path.
@@ -185,6 +189,25 @@ pub fn render_macos_launch_agent(lan_mouse_bin: &str) -> String {
     )
 }
 
+/// Renders a macOS controller `LaunchAgent` plist (`~/Library/LaunchAgents/io.mdsi.controller.plist`).
+pub fn render_macos_controller_plist(mdsi_exe: &Path, autostart: bool) -> String {
+    let run_at_load = if autostart { "<true/>" } else { "<false/>" };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\"><dict>\n\
+         <key>Label</key><string>io.mdsi.controller</string>\n\
+         <key>ProgramArguments</key><array>\n\
+         <string>{}</string><string>daemon</string>\n\
+         </array>\n\
+         <key>RunAtLoad</key>{run_at_load}\n\
+         <key>KeepAlive</key><false/>\n\
+         </dict></plist>\n",
+        mdsi_exe.display()
+    )
+}
+
 /// Renders `[[clients]]` entries compatible with `lan-mouse` `config.toml`.
 pub fn render_lan_mouse_clients_toml(peers: &[PeerConfig]) -> String {
     let mut out = String::new();
@@ -265,5 +288,11 @@ mod tests {
         let mac_plist = render_macos_launch_agent("/opt/homebrew/bin/lan-mouse");
         assert!(mac_plist.contains("io.mdsi.lan-mouse"));
         assert!(mac_plist.contains("<false/>"));
+
+        let ctrl_plist = render_macos_controller_plist(Path::new("/usr/local/bin/mdsi"), false);
+        assert!(ctrl_plist.contains("io.mdsi.controller"));
+        assert!(ctrl_plist.contains("<false/>"));
+        let ctrl_auto = render_macos_controller_plist(Path::new("/usr/local/bin/mdsi"), true);
+        assert!(ctrl_auto.contains("<true/>"));
     }
 }

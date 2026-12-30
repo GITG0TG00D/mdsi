@@ -1,6 +1,6 @@
 # MDSI — Multi Desktop, Single Input
 
-**One mouse, one keyboard, and one shared clipboard across two computers — with `0 MiB` of background RAM when turned off.**
+**One mouse, one keyboard, and one shared clipboard across unlimited Linux, macOS, and Windows desktops — with `0 MiB` of background RAM when turned off.**
 
 MDSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on` / `off` / `toggle` controls and fast, bidirectional **text + PNG screenshot** clipboard sync over SSH.
 
@@ -12,8 +12,8 @@ MDSI wraps [`lan-mouse`](https://github.com/feschber/lan-mouse) with simple `on`
 
 ```mermaid
 flowchart LR
-    A["Machine A\nYour Main Linux PC\n(mouse + keyboard + mdsi)"] <-->|"UDP 4242\nMouse & Keyboard (lan-mouse)"| B["Machine B\nSecond Linux PC, Server, or Mac"]
-    A <-->|"SSH ControlMaster\nText & PNG Clipboard"| B
+    A["Machine A\nMain Desktop\n(Linux, macOS, or Windows)"] <-->|"UDP 4242 + SSH\nMouse, Keyboard & Clipboard"| B["Peer 1\nLinux Desktop / Server"]
+    A <-->|"UDP 4242 + SSH\nMouse, Keyboard & Clipboard"| C["Peer 2..N\nmacOS / Windows / Linux"]
 ```
 
 ---
@@ -22,10 +22,10 @@ flowchart LR
 
 | Role | Operating System | Display / Clipboard Tools | Service Manager |
 | :--- | :--- | :--- | :--- |
-| **Machine A** (your main PC) | Linux (Wayland or X11) | `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11) | `systemd --user` |
-| **Machine B** (second PC / server) | Linux (COSMIC, GNOME, KDE, Hyprland, Sway, X11) | `wl-clipboard` or `xclip`/`xsel` | `systemd --user` |
-| **Machine B** (Mac) | macOS | Built-in `pbcopy`/`pbpaste`/`osascript` (optional `pngpaste`) | `launchctl` |
-| **Machine B** (Windows) | Windows 10/11 | Built-in PowerShell clipboard (text + PNG) | `schtasks` (`MDSI-LanMouse`) |
+| **Machine A** (main host) | Linux, macOS, or Windows 10/11 | `wl-clipboard`/`xclip` (Linux), `pbcopy`/`pbpaste`/`osascript`/`pngpaste` (macOS), PowerShell clipboard (Windows) | `systemd --user` / `launchctl` / `schtasks` |
+| **Machine B..N** (unlimited peers) | Linux (COSMIC, GNOME, KDE, Hyprland, Sway, X11) | `wl-clipboard` or `xclip`/`xsel` | `systemd --user` |
+| **Machine B..N** (Mac) | macOS | Built-in `pbcopy`/`pbpaste`/`osascript` (optional `pngpaste`) | `launchctl` |
+| **Machine B..N** (Windows) | Windows 10/11 | Built-in PowerShell clipboard (text + PNG) | `schtasks` (`MDSI-LanMouse`) |
 
 ---
 
@@ -59,6 +59,11 @@ brew install lan-mouse
 brew install pngpaste
 ```
 On macOS, also enable **System Settings -> General -> Sharing -> Remote Login** so SSH works.
+
+**Windows 10/11 (if Machine A or B is Windows):**
+- Install `lan-mouse.exe` and make sure it is on your `PATH`.
+- Built-in PowerShell handles text and PNG clipboards (no extra clipboard tool needed).
+- Enable OpenSSH Client/Server via *Settings -> System -> Optional Features* if connecting over SSH.
 
 ---
 
