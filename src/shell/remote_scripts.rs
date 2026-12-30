@@ -47,7 +47,7 @@ pub fn remote_push_script(os: RemoteOs, mime: MimeKind) -> String {
              W=$(ls \"$D\"/wayland-* 2>/dev/null | grep -v '\\.lock$' | sort | head -n1); \
              if [ -n \"$W\" ] && command -v wl-copy >/dev/null 2>&1; then \
                WAYLAND_DISPLAY=\"$(basename \"$W\")\" XDG_RUNTIME_DIR=\"$D\" \
-               wl-copy --type '{mime_str}' < \"$F\" </dev/null >/dev/null 2>&1; \
+               wl-copy --type '{mime_str}' < \"$F\" >/dev/null 2>&1; \
              elif command -v xclip >/dev/null 2>&1; then \
                DISPLAY=\"${{DISPLAY:-:0}}\" xclip -selection clipboard -t '{mime_str}' -i < \"$F\" >/dev/null 2>&1; \
              elif command -v xsel >/dev/null 2>&1 && [ '{mime_str}' != 'image/png' ]; then \
@@ -85,11 +85,7 @@ pub fn remote_push_script(os: RemoteOs, mime: MimeKind) -> String {
     }
 }
 
-/// Builds the remote shell script to emit a framed clipboard payload (`EMPTY\n` or `DATA <mime> <len>\n...`).
-pub fn remote_pull_script(os: RemoteOs) -> &'static str {
-    match os {
-        RemoteOs::Linux => {
-            "umask 077; D=\"/run/user/$(id -u)\"; export PATH=\"$HOME/.local/bin:$PATH\"; \
+const LINUX_PULL_SCRIPT: &str = "umask 077; D=\"/run/user/$(id -u)\"; export PATH=\"$HOME/.local/bin:$PATH\"; \
              W=$(ls \"$D\"/wayland-* 2>/dev/null | grep -v '\\.lock$' | sort | head -n1); \
              if [ -n \"$W\" ] && command -v wl-paste >/dev/null 2>&1; then \
                export WAYLAND_DISPLAY=\"$(basename \"$W\")\" XDG_RUNTIME_DIR=\"$D\"; \
@@ -101,27 +97,33 @@ pub fn remote_pull_script(os: RemoteOs) -> &'static str {
                elif printf '%s\\n' \"$T\" | grep -qx 'image/png'; then M='image/png'; fi; \
                if [ -z \"$M\" ]; then printf 'EMPTY\\n'; exit 0; fi; \
                F=\"$D/.mdsi-out.$$\"; wl-paste $P --no-newline --type \"$M\" > \"$F\" 2>/dev/null; \
-               S=$(wc -c < \"$F\" | tr -d ' '); printf 'DATA %s %s\\n' \"$M\" \"$S\"; cat \"$F\"; rm -f \"$F\"; \
+               S=$(wc -c < \"$F\" | tr -d ' '); \
+               if [ \"$S\" = \"0\" ] && [ -z \"$P\" ]; then \
+                 T=$(wl-paste --primary --list-types 2>/dev/null); M=\"\"; \
+                 if printf '%s\\n' \"$T\" | grep -qEx 'text/plain;charset=utf-8|UTF8_STRING|text/plain|TEXT|STRING'; then M='text/plain;charset=utf-8'; fi; \
+                 if [ -n \"$M\" ]; then wl-paste --primary --no-newline --type \"$M\" > \"$F\" 2>/dev/null; S=$(wc -c < \"$F\" | tr -d ' '); fi; \
+               fi; \
+               if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
+               printf 'DATA %s %s\\n' \"$M\" \"$S\"; cat \"$F\"; rm -f \"$F\"; \
              elif command -v xclip >/dev/null 2>&1; then \
                export DISPLAY=\"${DISPLAY:-:0}\"; F=\"$D/.mdsi-out.$$\"; \
                xclip -selection clipboard -o > \"$F\" 2>/dev/null; \
                S=$(wc -c < \"$F\" | tr -d ' '); \
+               if [ \"$S\" = \"0\" ]; then xclip -selection primary -o > \"$F\" 2>/dev/null; S=$(wc -c < \"$F\" | tr -d ' '); fi; \
                if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
                printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"; \
-             else printf 'EMPTY\\n'; fi"
-        }
-        RemoteOs::Macos => {
-            "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-out.$$\"; \
+             else printf 'EMPTY\\n'; fi";
+
+const MACOS_PULL_SCRIPT: &str = "umask 077; F=\"${TMPDIR:-/tmp}/.mdsi-out.$$\"; \
              if command -v pngpaste >/dev/null 2>&1 && pngpaste \"$F\" 2>/dev/null; then \
                S=$(wc -c < \"$F\" | tr -d ' '); printf 'DATA image/png %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"; exit 0; \
              fi; \
              pbpaste > \"$F\" 2>/dev/null; \
              S=$(wc -c < \"$F\" | tr -d ' '); \
              if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
-             printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\""
-        }
-        RemoteOs::Windows => {
-            "powershell -NoProfile -NonInteractive -Command \
+             printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"";
+
+const WINDOWS_PULL_SCRIPT: &str = "powershell -NoProfile -NonInteractive -Command \
              \"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
              $out=[Console]::OpenStandardOutput(); \
              if ([Windows.Forms.Clipboard]::ContainsImage()) { \
@@ -134,8 +136,40 @@ pub fn remote_pull_script(os: RemoteOs) -> &'static str {
              if (-not $t) { $e=[Text.Encoding]::ASCII.GetBytes(\"EMPTY`n\"); $out.Write($e,0,$e.Length); exit 0 } \
              $b=[Text.Encoding]::UTF8.GetBytes($t); \
              $h=[Text.Encoding]::ASCII.GetBytes('DATA text/plain;charset=utf-8 '+$b.Length+\"`n\"); \
-             $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length)\""
-        }
+             $out.Write($h,0,$h.Length); $out.Write($b,0,$b.Length)\"";
+
+/// Builds the remote shell script to emit a framed clipboard payload (`EMPTY\n` or `DATA <mime> <len>\n...`).
+pub fn remote_pull_script(os: RemoteOs) -> &'static str {
+    match os {
+        RemoteOs::Linux => LINUX_PULL_SCRIPT,
+        RemoteOs::Macos => MACOS_PULL_SCRIPT,
+        RemoteOs::Windows => WINDOWS_PULL_SCRIPT,
+    }
+}
+
+/// Returns a remote shell script to pull Linux `PRIMARY` selection text as a framed payload.
+pub fn remote_pull_primary_script(os: RemoteOs) -> Option<&'static str> {
+    match os {
+        RemoteOs::Linux => Some(
+            "umask 077; D=\"/run/user/$(id -u)\"; export PATH=\"$HOME/.local/bin:$PATH\"; \
+             W=$(ls \"$D\"/wayland-* 2>/dev/null | grep -v '\\.lock$' | sort | head -n1); \
+             if [ -n \"$W\" ] && command -v wl-paste >/dev/null 2>&1; then \
+               export WAYLAND_DISPLAY=\"$(basename \"$W\")\" XDG_RUNTIME_DIR=\"$D\"; \
+               T=$(wl-paste --primary --list-types 2>/dev/null); \
+               if ! printf '%s\\n' \"$T\" | grep -qEx 'text/plain;charset=utf-8|UTF8_STRING|text/plain|TEXT|STRING'; then printf 'EMPTY\\n'; exit 0; fi; \
+               F=\"$D/.mdsi-pri.$$\"; wl-paste --primary --no-newline --type 'text/plain;charset=utf-8' > \"$F\" 2>/dev/null; \
+               S=$(wc -c < \"$F\" | tr -d ' '); \
+               if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
+               printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"; \
+             elif command -v xclip >/dev/null 2>&1; then \
+               export DISPLAY=\"${DISPLAY:-:0}\"; F=\"$D/.mdsi-pri.$$\"; \
+               xclip -selection primary -o > \"$F\" 2>/dev/null; \
+               S=$(wc -c < \"$F\" | tr -d ' '); \
+               if [ \"$S\" = \"0\" ]; then rm -f \"$F\"; printf 'EMPTY\\n'; exit 0; fi; \
+               printf 'DATA text/plain;charset=utf-8 %s\\n' \"$S\"; cat \"$F\"; rm -f \"$F\"; \
+             else printf 'EMPTY\\n'; fi",
+        ),
+        RemoteOs::Macos | RemoteOs::Windows => None,
     }
 }
 
@@ -151,8 +185,14 @@ mod tests {
 
         let lin_text = remote_push_script(RemoteOs::Linux, MimeKind::TextUtf8);
         assert!(lin_text.contains("wl-copy"));
+        assert!(!lin_text.contains("</dev/null"));
         assert!(lin_text.contains("xclip"));
         assert!(lin_text.contains("xsel"));
+
+        let lin_pull = remote_pull_script(RemoteOs::Linux);
+        assert!(lin_pull.contains("--primary"));
+        assert!(remote_pull_primary_script(RemoteOs::Linux).is_some());
+        assert!(remote_pull_primary_script(RemoteOs::Macos).is_none());
 
         let win_text = remote_push_script(RemoteOs::Windows, MimeKind::TextUtf8);
         assert!(win_text.contains("Set-Clipboard"));

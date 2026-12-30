@@ -246,10 +246,14 @@ mod tests {
                 display: ":0".to_string()
             }
         );
-        assert_eq!(
-            detect_display_session(tmp.path(), None, None),
+        let expected = if cfg!(target_os = "macos") {
+            DisplaySession::MacosNative
+        } else if cfg!(target_os = "windows") {
+            DisplaySession::WindowsNative
+        } else {
             DisplaySession::Headless
-        );
+        };
+        assert_eq!(detect_display_session(tmp.path(), None, None), expected);
     }
 
     #[test]
