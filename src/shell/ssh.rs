@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ pub enum RemoteOs {
 /// Per-peer SSH wrapper (uses `ControlMaster` on Unix, direct SSH on Windows).
 #[derive(Debug, Clone)]
 pub struct SshMux {
+    #[cfg_attr(not(unix), allow(dead_code))]
     socket_path: PathBuf,
     target: String,
     ssh_port: u16,
@@ -77,7 +79,7 @@ impl SshMux {
         #[cfg(not(unix))]
         {
             let _ = self.exec("exit 0")?;
-            return Ok(());
+            Ok(())
         }
         #[cfg(unix)]
         {
