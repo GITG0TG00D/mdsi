@@ -239,6 +239,12 @@ impl CosmicFocusTrigger {
 
     /// Updates trigger state from a `lan-mouse` log line and returns `true` if `mdsi` should pulse.
     pub fn observe_line(&mut self, line: &str, now_ms: u128) -> bool {
+        if line.contains("releasing capture: not connected")
+            || line.contains("compositor released mouse")
+        {
+            self.last_pulse_ms = None;
+            return false;
+        }
         if line.contains("sending Leave event to client")
             || line.contains("releasing capture: left remote client")
             || line.contains("releasing capture: release-bind pressed")
@@ -341,5 +347,9 @@ mod tests {
 
         // After the suppression window expires, Ack pulses again.
         assert!(trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1600));
+
+        // compositor released mouse resets cooldown so even an immediate retry pulses.
+        assert!(!trig.observe_line("[WARN input_capture::layer_shell] compositor released mouse", 1605));
+        assert!(trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1610));
     }
 }

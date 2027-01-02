@@ -16,6 +16,12 @@ const MAX_MSG_SIZE: usize = 65_536;
 pub struct RegistryGlobals {
     pub compositor: Option<(u32, u32)>,
     pub layer_shell: Option<(u32, u32)>,
+    pub has_cosmic_protocol: bool,
+}
+
+/// Returns `true` for Wayland global interfaces advertised by `cosmic-comp`.
+pub fn is_cosmic_global_interface(interface: &str) -> bool {
+    interface.starts_with("cosmic_") || interface.starts_with("zcosmic_")
 }
 
 /// Five consecutive Wayland object IDs used for a single focus pulse cycle.
@@ -300,6 +306,7 @@ mod tests {
         let globals = RegistryGlobals {
             compositor: Some((1, 5)),
             layer_shell: Some((43, 5)),
+            has_cosmic_protocol: false,
         };
         let bind = build_bind_globals_batch(&globals);
         assert!(bind.is_some());
@@ -315,5 +322,13 @@ mod tests {
         assert!(map_batch.len().is_multiple_of(4) && map_batch.len() > 64);
         let unmap_batch = build_focus_pulse_unmap_batch(&ids);
         assert_eq!(unmap_batch.len(), 28);
+    }
+
+    #[test]
+    fn detects_cosmic_global_interfaces() {
+        assert!(is_cosmic_global_interface("zcosmic_output_manager_v1"));
+        assert!(is_cosmic_global_interface("cosmic_corner_radius_manager_v1"));
+        assert!(!is_cosmic_global_interface("wl_compositor"));
+        assert!(!is_cosmic_global_interface("zwlr_layer_shell_v1"));
     }
 }
