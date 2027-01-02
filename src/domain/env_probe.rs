@@ -17,6 +17,24 @@ pub enum DisplaySession {
     Headless,
 }
 
+impl DisplaySession {
+    /// Returns the full Wayland Unix socket path if this session is Wayland.
+    pub fn wayland_socket_path(&self, runtime_dir: &Path) -> Option<PathBuf> {
+        match self {
+            DisplaySession::Wayland { socket } => Some(runtime_dir.join(socket)),
+            _ => None,
+        }
+    }
+}
+
+/// Returns true when the active desktop environment is COSMIC.
+pub fn is_cosmic_desktop(xdg_current_desktop: Option<&str>, desktop_session: Option<&str>) -> bool {
+    let matches = |val: Option<&str>| {
+        val.is_some_and(|s| s.to_ascii_lowercase().contains("cosmic"))
+    };
+    matches(xdg_current_desktop) || matches(desktop_session)
+}
+
 /// Parses the effective numeric UID from `/proc/self/status`.
 pub fn parse_uid_from_proc_status(raw: &str) -> Option<u32> {
     for line in raw.lines() {
@@ -294,5 +312,29 @@ mod tests {
         assert!(ctrl_plist.contains("<false/>"));
         let ctrl_auto = render_macos_controller_plist(Path::new("/usr/local/bin/mdsi"), true);
         assert!(ctrl_auto.contains("<true/>"));
+    }
+
+    #[test]
+    fn detects_cosmic_desktop_and_wayland_socket_path() {
+        assert!(is_cosmic_desktop(Some("COSMIC"), None));
+        assert!(is_cosmic_desktop(Some("pop:COSMIC"), None));
+        assert!(is_cosmic_desktop(None, Some("cosmic")));
+        assert!(!is_cosmic_desktop(Some("GNOME"), Some("ubuntu")));
+        assert!(!is_cosmic_desktop(None, None));
+
+        let wl = DisplaySession::Wayland {
+            socket: "wayland-1".to_string(),
+        };
+        assert_eq!(
+            wl.wayland_socket_path(Path::new("/run/user/1000")),
+            Some(PathBuf::from("/run/user/1000/wayland-1"))
+        );
+        assert_eq!(
+            DisplaySession::X11 {
+                display: ":0".to_string()
+            }
+            .wayland_socket_path(Path::new("/run/user/1000")),
+            None
+        );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "mdsi"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Multi Desktop, Single Input — zero-idle-RAM software KVM controller for unlimited Linux, macOS, and Windows desktops"

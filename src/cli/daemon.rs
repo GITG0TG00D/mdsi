@@ -11,9 +11,12 @@ use crate::domain::env_probe::{
     current_uid, default_search_dirs, detect_display_session, resolve_binary_in_dirs,
     resolve_runtime_dir, DisplaySession,
 };
-use crate::domain::protocol::{classify_lan_mouse_log, EdgeDebouncer, EdgeDirection, EdgeSignal};
+use crate::domain::protocol::{
+    classify_lan_mouse_log, CosmicFocusTrigger, EdgeDebouncer, EdgeDirection, EdgeSignal,
+};
 use crate::error::MdsiError;
 use crate::shell::clipboard::{pull_peer_to_local, push_local_to_peer, reset_clipboard_digests};
+use crate::shell::cosmic_focus::spawn_cosmic_focus_worker;
 use crate::shell::remote_scripts::{remote_start_cmd, remote_stop_cmd};
 use crate::shell::ssh::SshMux;
 
@@ -38,20 +41,32 @@ fn resolve_bin(override_path: Option<&str>, fallback: &str) -> String {
         .unwrap_or_else(|| target.to_string())
 }
 
+#[derive(Clone)]
+struct LogForwarder {
+    event_tx: Sender<DaemonEvent>,
+    focus_tx: Option<Sender<()>>,
+}
+
 fn spawn_log_reader<R: std::io::Read + Send + 'static>(
     reader: R,
-    tx: Sender<DaemonEvent>,
+    forwarder: LogForwarder,
     notify_exit: bool,
 ) {
     thread::spawn(move || {
+        let mut focus_trigger = CosmicFocusTrigger::new();
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
             eprintln!("{line}");
+            if let Some(ref ftx) = forwarder.focus_tx {
+                if focus_trigger.observe_line(&line, now_millis()) {
+                    let _ = ftx.send(());
+                }
+            }
             if let Some(sig) = classify_lan_mouse_log(&line) {
-                let _ = tx.send(DaemonEvent::Edge(sig));
+                let _ = forwarder.event_tx.send(DaemonEvent::Edge(sig));
             }
         }
         if notify_exit {
-            let _ = tx.send(DaemonEvent::LanMouseExited);
+            let _ = forwarder.event_tx.send(DaemonEvent::LanMouseExited);
         }
     });
 }
@@ -167,11 +182,15 @@ pub fn run_daemon(cfg: &MdsiConfig) -> Result<(), MdsiError> {
     let mut lan_mouse = spawn_lan_mouse(cfg, &runtime, &session)?;
 
     let (tx, rx) = mpsc::channel();
+    let forwarder = LogForwarder {
+        event_tx: tx.clone(),
+        focus_tx: spawn_cosmic_focus_worker(&runtime, &session),
+    };
     if let Some(stdout) = lan_mouse.stdout.take() {
-        spawn_log_reader(stdout, tx.clone(), true);
+        spawn_log_reader(stdout, forwarder.clone(), true);
     }
     if let Some(stderr) = lan_mouse.stderr.take() {
-        spawn_log_reader(stderr, tx.clone(), false);
+        spawn_log_reader(stderr, forwarder, false);
     }
     let watchers = spawn_wayland_watchers(cfg, &session);
 

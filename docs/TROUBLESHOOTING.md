@@ -168,7 +168,18 @@ Every common issue formatted as **Symptom -> Why -> Fix**.
 
 ---
 
-## 12. Clean Uninstallation
+## 12. Pop!_OS 24.04 / COSMIC Multi-Monitor Kick-Back (`"compositor released mouse"`)
+- **Symptom:** Cursor crosses onto the peer monitor, but moving 1 pixel back immediately kicks you back to your PC. Logs show:
+  ```text
+  INFO lan_mouse::capture] client 0 acknowledged the connection!
+  WARN input_capture::layer_shell] compositor released mouse
+  ```
+- **Why:** On COSMIC Wayland (`cosmic-comp`), `lan-mouse` falls back to a 1-pixel `Layer::Overlay` edge strip and requires `cosmic-comp` to move keyboard focus onto that strip before `lock_pointer` activates. When your previous focus was on a different monitor and the edge monitor is empty, `cosmic-comp` can leave keyboard focus unset so the pointer never locks.
+- **Fix:** Upgrade to **MDSI `v0.3.2` or newer** and restart (`mdsi off && mdsi on`). When `XDG_CURRENT_DESKTOP` or `DESKTOP_SESSION` contains `COSMIC`, MDSI automatically sends a `< 0.5 ms` transient `1x1` `Layer::Top` focus handoff over the Wayland socket so stock `lan-mouse`'s `Layer::Overlay` strip locks cleanly even when the outer monitor has zero open windows.
+
+---
+
+## 13. Clean Uninstallation
 - **Machine A (main PC):**
   ```bash
   mdsi off
