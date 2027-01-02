@@ -15,8 +15,8 @@ mod unix {
     use crate::domain::env_probe::{is_cosmic_desktop, DisplaySession};
     use crate::domain::wayland_wire::{
         build_bind_globals_batch, build_focus_pulse_map_batch, build_focus_pulse_unmap_batch,
-        build_registry_discovery_batch, pop_wayland_event, PulseIds, RegistryGlobals,
-        WaylandWireEvent, INIT_SYNC_ID,
+        build_registry_discovery_batch, is_cosmic_global_interface, pop_wayland_event, PulseIds,
+        RegistryGlobals, WaylandWireEvent, INIT_SYNC_ID,
     };
 
     const IO_TIMEOUT: Duration = Duration::from_millis(200);
@@ -28,6 +28,7 @@ mod unix {
         stream: UnixStream,
         read_buf: Vec<u8>,
         next_id: u32,
+        has_cosmic_protocol: bool,
     }
 
     impl CosmicFocusClient {
@@ -35,6 +36,11 @@ mod unix {
         pub fn connect_path(sock_path: &Path) -> Option<Self> {
             let stream = UnixStream::connect(sock_path).ok()?;
             Self::from_stream(sock_path.to_path_buf(), stream)
+        }
+
+        /// Returns `true` when the compositor advertised `cosmic_*` or `zcosmic_*` globals.
+        pub fn is_cosmic_compositor(&self) -> bool {
+            self.has_cosmic_protocol
         }
 
         fn from_stream(sock_path: PathBuf, mut stream: UnixStream) -> Option<Self> {
@@ -57,6 +63,7 @@ mod unix {
                 stream,
                 read_buf,
                 next_id: 10,
+                has_cosmic_protocol: globals.has_cosmic_protocol,
             })
         }
 
@@ -117,6 +124,9 @@ mod unix {
                         version,
                     } => {
                         if let Some(ref mut g) = globals {
+                            if is_cosmic_global_interface(&interface) {
+                                g.has_cosmic_protocol = true;
+                            }
                             if interface == "wl_compositor" {
                                 g.compositor = Some((name, version));
                             } else if interface == "zwlr_layer_shell_v1" {
@@ -144,13 +154,17 @@ mod unix {
         runtime_dir: &Path,
         session: &DisplaySession,
     ) -> Option<Sender<()>> {
-        let xdg_desktop = env::var("XDG_CURRENT_DESKTOP").ok();
-        let desktop_session = env::var("DESKTOP_SESSION").ok();
-        if !is_cosmic_desktop(xdg_desktop.as_deref(), desktop_session.as_deref()) {
-            return None;
-        }
         let sock_path = session.wayland_socket_path(runtime_dir)?;
         let mut client = CosmicFocusClient::connect_path(&sock_path)?;
+        let xdg_desktop = env::var("XDG_CURRENT_DESKTOP").ok();
+        let desktop_session = env::var("DESKTOP_SESSION").ok();
+        let env_cosmic = is_cosmic_desktop(xdg_desktop.as_deref(), desktop_session.as_deref());
+        if !env_cosmic && !client.is_cosmic_compositor() {
+            return None;
+        }
+        eprintln!(
+            "[mdsi] COSMIC Wayland compositor detected — multi-monitor focus handoff active"
+        );
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             while rx.recv().is_ok() {
@@ -224,6 +238,11 @@ mod unix {
                 push_str(&mut g2, "zwlr_layer_shell_v1");
                 g2.extend_from_slice(&5u32.to_ne_bytes());
                 push_msg(&mut reply, WL_REGISTRY_ID, 0, &g2);
+                let mut g3 = Vec::new();
+                g3.extend_from_slice(&9u32.to_ne_bytes());
+                push_str(&mut g3, "zcosmic_output_manager_v1");
+                g3.extend_from_slice(&3u32.to_ne_bytes());
+                push_msg(&mut reply, WL_REGISTRY_ID, 0, &g3);
                 push_msg(&mut reply, INIT_SYNC_ID, 0, &0u32.to_ne_bytes());
                 let _ = server_sock.write_all(&reply);
 
@@ -256,6 +275,7 @@ mod unix {
 
             let mut client = CosmicFocusClient::from_stream(PathBuf::from("mock"), client_sock)
                 .unwrap_or_else(|| panic!("connect failed"));
+            assert!(client.is_cosmic_compositor());
             assert!(client.pulse_active_output());
             assert!(server.join().is_ok());
         }
