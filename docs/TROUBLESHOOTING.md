@@ -175,7 +175,7 @@ Every common issue formatted as **Symptom -> Why -> Fix**.
   WARN input_capture::layer_shell] compositor released mouse
   ```
 - **Why:** On COSMIC Wayland (`cosmic-comp`), `lan-mouse` falls back to a 1-pixel `Layer::Overlay` edge strip and requires `cosmic-comp` to move keyboard focus onto that strip before `lock_pointer` activates. When your previous focus was on a different monitor and the edge monitor is empty, `cosmic-comp` can leave keyboard focus unset so the pointer never locks.
-- **Fix:** Upgrade to **MDSI `v0.3.3` or newer** and restart (`mdsi off && mdsi on`). MDSI detects COSMIC directly from the Wayland registry (`cosmic_*` / `zcosmic_*` globals, working even under `systemd --user` when `XDG_CURRENT_DESKTOP` is unset) and automatically sends a `< 0.5 ms` transient `1x1` `Layer::Top` focus handoff over the Wayland socket so stock `lan-mouse`'s `Layer::Overlay` strip locks cleanly even when the outer monitor has zero open windows.
+- **Fix:** Upgrade to **MDSI `v0.3.4` or newer** and restart (`mdsi off && mdsi on`). MDSI detects COSMIC directly from the Wayland registry (`cosmic_*` / `zcosmic_*` globals, working even under `systemd --user` when `XDG_CURRENT_DESKTOP` is unset), manages dense Wayland object IDs with `delete_id` recycling, and automatically sends a `< 0.5 ms` transient `1x1` `Layer::Top` focus handoff over the Wayland socket so stock `lan-mouse`'s `Layer::Overlay` strip locks cleanly even when the outer monitor has zero open windows.
 
 ---
 

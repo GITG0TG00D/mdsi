@@ -6,6 +6,7 @@ pub const WL_REGISTRY_ID: u32 = 2;
 pub const INIT_SYNC_ID: u32 = 3;
 pub const COMPOSITOR_ID: u32 = 4;
 pub const LAYER_SHELL_ID: u32 = 5;
+pub const FIRST_DYNAMIC_ID: u32 = 6;
 
 const ZWLR_LAYER_TOP: u32 = 2;
 const KEYBOARD_INTERACTIVITY_EXCLUSIVE: u32 = 1;
@@ -14,9 +15,9 @@ const MAX_MSG_SIZE: usize = 65_536;
 /// Bound global object names and versions discovered from `wl_registry`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RegistryGlobals {
-    pub compositor: Option<(u32, u32)>,
-    pub layer_shell: Option<(u32, u32)>,
-    pub has_cosmic_protocol: bool,
+    pub(crate) compositor: Option<(u32, u32)>,
+    pub(crate) layer_shell: Option<(u32, u32)>,
+    pub(crate) has_cosmic_protocol: bool,
 }
 
 /// Returns `true` for Wayland global interfaces advertised by `cosmic-comp`.
@@ -24,27 +25,72 @@ pub fn is_cosmic_global_interface(interface: &str) -> bool {
     interface.starts_with("cosmic_") || interface.starts_with("zcosmic_")
 }
 
-/// Five consecutive Wayland object IDs used for a single focus pulse cycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PulseIds {
-    pub surface_id: u32,
-    pub region_id: u32,
-    pub layer_surface_id: u32,
-    pub sync_map_id: u32,
-    pub sync_unmap_id: u32,
+/// Dense client-side Wayland object ID pool satisfying `wayland-backend`'s
+/// `insert_in_at` invariant (`id - 1 <= store.len()`).
+#[derive(Debug, Clone)]
+pub struct WaylandIdPool {
+    next_id: u32,
+    free_ids: Vec<u32>,
 }
 
-impl PulseIds {
-    /// Allocates 5 consecutive Wayland object IDs starting at `*next_id`.
-    pub fn allocate(next_id: &mut u32) -> Self {
-        let base = *next_id;
-        *next_id = base.saturating_add(5);
+impl Default for WaylandIdPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WaylandIdPool {
+    pub fn new() -> Self {
         Self {
-            surface_id: base,
-            region_id: base + 1,
-            layer_surface_id: base + 2,
-            sync_map_id: base + 3,
-            sync_unmap_id: base + 4,
+            next_id: FIRST_DYNAMIC_ID,
+            free_ids: Vec::new(),
+        }
+    }
+
+    /// Allocates a recycled ID if available, otherwise the next dense ID.
+    pub fn allocate(&mut self) -> u32 {
+        if let Some(id) = self.free_ids.pop() {
+            return id;
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    /// Recycles a server-confirmed deleted dynamic ID back into the pool.
+    pub fn recycle(&mut self, deleted_id: u32) {
+        if deleted_id >= FIRST_DYNAMIC_ID && !self.free_ids.contains(&deleted_id) {
+            self.free_ids.push(deleted_id);
+        }
+    }
+
+    /// Returns the high-water mark for the next unallocated fresh ID.
+    pub fn high_water_id(&self) -> u32 {
+        self.next_id
+    }
+}
+
+/// Four Wayland object IDs used for mapping a single transient pulse surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapPulseIds {
+    pub(crate) surface_id: u32,
+    pub(crate) region_id: u32,
+    pub(crate) layer_surface_id: u32,
+    pub(crate) sync_map_id: u32,
+}
+
+impl MapPulseIds {
+    /// Allocates IDs in the exact sequential order they appear on the wire.
+    pub fn allocate(pool: &mut WaylandIdPool) -> Self {
+        let surface_id = pool.allocate();
+        let region_id = pool.allocate();
+        let layer_surface_id = pool.allocate();
+        let sync_map_id = pool.allocate();
+        Self {
+            surface_id,
+            region_id,
+            layer_surface_id,
+            sync_map_id,
         }
     }
 }
@@ -59,6 +105,9 @@ pub enum WaylandWireEvent {
     },
     SyncDone {
         callback_id: u32,
+    },
+    DeleteId {
+        deleted_id: u32,
     },
     DisplayError {
         object_id: u32,
@@ -143,16 +192,13 @@ pub fn build_bind_globals_batch(globals: &RegistryGlobals) -> Option<Vec<u8>> {
 }
 
 /// Builds the transient 1x1 `Layer::Top` `Exclusive` surface map + sync batch.
-pub fn build_focus_pulse_map_batch(ids: &PulseIds) -> Vec<u8> {
+pub fn build_focus_pulse_map_batch(ids: &MapPulseIds) -> Vec<u8> {
     let mut out = Vec::with_capacity(192);
-    // wl_compositor.create_surface / create_region
     encode_msg(&mut out, COMPOSITOR_ID, 0, &ids.surface_id.to_ne_bytes());
     encode_msg(&mut out, COMPOSITOR_ID, 1, &ids.region_id.to_ne_bytes());
-    // wl_surface.set_input_region(empty_region) + wl_region.destroy
     encode_msg(&mut out, ids.surface_id, 5, &ids.region_id.to_ne_bytes());
     encode_msg(&mut out, ids.region_id, 0, &[]);
 
-    // zwlr_layer_shell_v1.get_layer_surface(id, surface, output=0, Layer::Top, "mdsi-focus")
     let mut gls = Vec::with_capacity(32);
     gls.extend_from_slice(&ids.layer_surface_id.to_ne_bytes());
     gls.extend_from_slice(&ids.surface_id.to_ne_bytes());
@@ -161,7 +207,6 @@ pub fn build_focus_pulse_map_batch(ids: &PulseIds) -> Vec<u8> {
     encode_wl_str(&mut gls, "mdsi-focus");
     encode_msg(&mut out, LAYER_SHELL_ID, 0, &gls);
 
-    // set_size(1, 1), set_exclusive_zone(-1), set_keyboard_interactivity(Exclusive)
     let mut size_p = Vec::with_capacity(8);
     size_p.extend_from_slice(&1u32.to_ne_bytes());
     size_p.extend_from_slice(&1u32.to_ne_bytes());
@@ -184,12 +229,33 @@ pub fn build_focus_pulse_map_batch(ids: &PulseIds) -> Vec<u8> {
 }
 
 /// Builds the destroy + sync batch to tear down a transient focus pulse surface.
-pub fn build_focus_pulse_unmap_batch(ids: &PulseIds) -> Vec<u8> {
+pub fn build_focus_pulse_unmap_batch(ids: &MapPulseIds, sync_unmap_id: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(32);
     encode_msg(&mut out, ids.layer_surface_id, 7, &[]);
     encode_msg(&mut out, ids.surface_id, 0, &[]);
-    encode_msg(&mut out, WL_DISPLAY_ID, 0, &ids.sync_unmap_id.to_ne_bytes());
+    encode_msg(&mut out, WL_DISPLAY_ID, 0, &sync_unmap_id.to_ne_bytes());
     out
+}
+
+fn decode_display_event(opcode: u16, pkt: &[u8]) -> WaylandWireEvent {
+    if opcode == 0 {
+        let mut off = 8;
+        let object_id = read_u32_ne(pkt, off).unwrap_or(0);
+        off += 4;
+        let code = read_u32_ne(pkt, off).unwrap_or(0);
+        off += 4;
+        let message = read_wl_str(pkt, &mut off).unwrap_or_default();
+        return WaylandWireEvent::DisplayError {
+            object_id,
+            code,
+            message,
+        };
+    }
+    if opcode == 1 {
+        let deleted_id = read_u32_ne(pkt, 8).unwrap_or(0);
+        return WaylandWireEvent::DeleteId { deleted_id };
+    }
+    WaylandWireEvent::Ignored
 }
 
 /// Pops and decodes the next Wayland event packet from `buf`, if a full packet is buffered.
@@ -211,18 +277,8 @@ pub fn pop_wayland_event(
         return Ok(None);
     }
     let pkt: Vec<u8> = buf.drain(0..size).collect();
-    if sender_id == WL_DISPLAY_ID && opcode == 0 {
-        let mut off = 8;
-        let object_id = read_u32_ne(&pkt, off).unwrap_or(0);
-        off += 4;
-        let code = read_u32_ne(&pkt, off).unwrap_or(0);
-        off += 4;
-        let message = read_wl_str(&pkt, &mut off).unwrap_or_default();
-        return Ok(Some(WaylandWireEvent::DisplayError {
-            object_id,
-            code,
-            message,
-        }));
+    if sender_id == WL_DISPLAY_ID {
+        return Ok(Some(decode_display_event(opcode, &pkt)));
     }
     if sender_id == WL_REGISTRY_ID && opcode == 0 {
         let mut off = 8;
@@ -252,7 +308,6 @@ mod tests {
     fn encodes_wl_strings_with_4_byte_padding() {
         let mut out = Vec::new();
         encode_wl_str(&mut out, "ab");
-        // len = 3 (including NUL) -> 4-byte length + "ab\0\0" = 8 bytes
         assert_eq!(out.len(), 8);
         assert_eq!(read_u32_ne(&out, 0), Some(3));
         let mut off = 0;
@@ -261,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_registry_global_sync_and_error() {
+    fn decodes_registry_global_sync_delete_id_and_error() {
         let mut buf = Vec::new();
         let mut g_payload = Vec::new();
         g_payload.extend_from_slice(&43u32.to_ne_bytes());
@@ -269,6 +324,7 @@ mod tests {
         g_payload.extend_from_slice(&5u32.to_ne_bytes());
         encode_msg(&mut buf, WL_REGISTRY_ID, 0, &g_payload);
         encode_msg(&mut buf, INIT_SYNC_ID, 0, &0u32.to_ne_bytes());
+        encode_msg(&mut buf, WL_DISPLAY_ID, 1, &6u32.to_ne_bytes());
 
         let mut e_payload = Vec::new();
         e_payload.extend_from_slice(&1u32.to_ne_bytes());
@@ -292,6 +348,10 @@ mod tests {
         );
         assert_eq!(
             pop_wayland_event(&mut buf, INIT_SYNC_ID).ok().flatten(),
+            Some(WaylandWireEvent::DeleteId { deleted_id: 6 })
+        );
+        assert_eq!(
+            pop_wayland_event(&mut buf, INIT_SYNC_ID).ok().flatten(),
             Some(WaylandWireEvent::DisplayError {
                 object_id: 1,
                 code: 2,
@@ -302,25 +362,69 @@ mod tests {
     }
 
     #[test]
+    fn dense_id_pool_starts_at_6_and_recycles_within_bounds() {
+        let mut pool = WaylandIdPool::new();
+        let mut store: Vec<bool> = vec![true; 5]; // IDs 1..=5 already bound
+
+        for _ in 0..50 {
+            let ids = MapPulseIds::allocate(&mut pool);
+            for id in [
+                ids.surface_id,
+                ids.region_id,
+                ids.layer_surface_id,
+                ids.sync_map_id,
+            ] {
+                let idx = (id - 1) as usize;
+                assert!(idx <= store.len(), "gap in Wayland object ID {id}");
+                if idx == store.len() {
+                    store.push(true);
+                } else {
+                    assert!(!store[idx], "double-allocated ID {id}");
+                    store[idx] = true;
+                }
+            }
+            let sync_unmap = pool.allocate();
+            let idx = (sync_unmap - 1) as usize;
+            assert!(idx <= store.len());
+            if idx == store.len() {
+                store.push(true);
+            } else {
+                store[idx] = true;
+            }
+            for dead in [
+                ids.surface_id,
+                ids.region_id,
+                ids.layer_surface_id,
+                ids.sync_map_id,
+                sync_unmap,
+            ] {
+                store[(dead - 1) as usize] = false;
+                pool.recycle(dead);
+            }
+        }
+        assert!(pool.high_water_id() <= 11);
+    }
+
+    #[test]
     fn builds_valid_bind_map_and_unmap_batches() {
         let globals = RegistryGlobals {
             compositor: Some((1, 5)),
             layer_shell: Some((43, 5)),
             has_cosmic_protocol: false,
         };
-        let bind = build_bind_globals_batch(&globals);
-        assert!(bind.is_some());
+        assert!(build_bind_globals_batch(&globals).is_some());
         assert!(build_bind_globals_batch(&RegistryGlobals::default()).is_none());
 
-        let mut next = 10;
-        let ids = PulseIds::allocate(&mut next);
-        assert_eq!(ids.surface_id, 10);
-        assert_eq!(ids.sync_unmap_id, 14);
-        assert_eq!(next, 15);
+        let mut pool = WaylandIdPool::new();
+        let ids = MapPulseIds::allocate(&mut pool);
+        assert_eq!(ids.surface_id, 6);
+        assert_eq!(ids.sync_map_id, 9);
+        let sync_unmap = pool.allocate();
+        assert_eq!(sync_unmap, 10);
 
         let map_batch = build_focus_pulse_map_batch(&ids);
         assert!(map_batch.len().is_multiple_of(4) && map_batch.len() > 64);
-        let unmap_batch = build_focus_pulse_unmap_batch(&ids);
+        let unmap_batch = build_focus_pulse_unmap_batch(&ids, sync_unmap);
         assert_eq!(unmap_batch.len(), 28);
     }
 
