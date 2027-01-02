@@ -225,6 +225,52 @@ impl EdgeDebouncer {
     }
 }
 
+/// Coalesces `lan-mouse` log events into COSMIC focus-handoff pulse decisions.
+#[derive(Debug, Clone, Default)]
+pub struct CosmicFocusTrigger {
+    last_pulse_ms: Option<u128>,
+    suppress_ack_until_ms: Option<u128>,
+}
+
+impl CosmicFocusTrigger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Updates trigger state from a `lan-mouse` log line and returns `true` if `mdsi` should pulse.
+    pub fn observe_line(&mut self, line: &str, now_ms: u128) -> bool {
+        if line.contains("sending Leave event to client")
+            || line.contains("releasing capture: left remote client")
+            || line.contains("releasing capture: release-bind pressed")
+        {
+            self.suppress_ack_until_ms = Some(now_ms.saturating_add(150));
+            return false;
+        }
+        if line.contains("entering client") {
+            self.suppress_ack_until_ms = None;
+            self.last_pulse_ms = Some(now_ms);
+            return true;
+        }
+        if line.contains("acknowledged the connection") {
+            if self
+                .suppress_ack_until_ms
+                .is_some_and(|until| now_ms <= until)
+            {
+                return false;
+            }
+            if self
+                .last_pulse_ms
+                .is_some_and(|prev| now_ms.saturating_sub(prev) < 50)
+            {
+                return false;
+            }
+            self.last_pulse_ms = Some(now_ms);
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +322,24 @@ mod tests {
             "image/png".to_string(),
         ];
         assert_eq!(select_best_mime(&rich), Some(MimeKind::TextUtf8));
+    }
+
+    #[test]
+    fn cosmic_focus_trigger_coalesces_and_suppresses_leave_ack() {
+        let mut trig = CosmicFocusTrigger::new();
+
+        // Initial enter pulses immediately; Ack 2ms later is coalesced.
+        assert!(trig.observe_line("[INFO lan_mouse::service] entering client 0 ...", 1000));
+        assert!(!trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1002));
+
+        // Re-entry Ack 200ms later (after compositor released mouse) pulses.
+        assert!(trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1202));
+
+        // Leave suppresses the Leave-reply Ack for 150ms.
+        assert!(!trig.observe_line("[INFO lan_mouse::capture] sending Leave event to client 0", 1400));
+        assert!(!trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1403));
+
+        // After the suppression window expires, Ack pulses again.
+        assert!(trig.observe_line("[INFO lan_mouse::capture] client 0 acknowledged the connection!", 1600));
     }
 }
